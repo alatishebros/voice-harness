@@ -1,14 +1,16 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Image,
   Linking,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
@@ -650,6 +652,232 @@ export function InspectorModal({
   onClose,
   onRefresh,
 }: InspectorProps) {
+  const { width: winW, height: winH } = useWindowDimensions();
+  const isImage = Boolean(imageB64);
+  const [preferLandscape, setPreferLandscape] = useState(true);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+
+  const isPortraitScreen = winH > winW;
+  const isRotated = isImage && preferLandscape && isPortraitScreen;
+  const stageW = isRotated ? winH : winW;
+  const stageH = Math.max(200, (isRotated ? winW : winH) - 62);
+
+  const zoomRef = useRef(1);
+  const panRef = useRef({ x: 0, y: 0 });
+  const isRotatedRef = useRef(isRotated);
+  const stageSizeRef = useRef({ w: stageW, h: stageH });
+  const pinchRef = useRef({ dist: 0, startZoom: 1 });
+  const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const lastTapRef = useRef(0);
+
+  isRotatedRef.current = isRotated;
+  stageSizeRef.current = { w: stageW, h: stageH };
+
+  const clampAndSet = (nextZ: number, nextX: number, nextY: number) => {
+    const z = Math.max(1, Math.min(5, nextZ));
+    if (z <= 1.01) {
+      zoomRef.current = 1;
+      panRef.current = { x: 0, y: 0 };
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    const { w, h } = stageSizeRef.current;
+    const maxX = Math.max(0, (w * (z - 1)) / 2 + 40);
+    const maxY = Math.max(0, (h * (z - 1)) / 2 + 40);
+    const cx = Math.max(-maxX, Math.min(maxX, nextX));
+    const cy = Math.max(-maxY, Math.min(maxY, nextY));
+    zoomRef.current = z;
+    panRef.current = { x: cx, y: cy };
+    setZoom(z);
+    setPan({ x: cx, y: cy });
+  };
+
+  useEffect(() => {
+    if (visible) {
+      setPreferLandscape(true);
+      clampAndSet(1, 0, 0);
+    }
+  }, [visible, imageB64]);
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dx) > 2 || Math.abs(gs.dy) > 2,
+        onPanResponderGrant: (evt) => {
+          const touches = evt.nativeEvent.touches;
+          if (touches.length >= 2) {
+            const dx = touches[0].pageX - touches[1].pageX;
+            const dy = touches[0].pageY - touches[1].pageY;
+            pinchRef.current = { dist: Math.hypot(dx, dy) || 1, startZoom: zoomRef.current };
+            dragRef.current = null;
+          } else if (touches.length === 1) {
+            const now = Date.now();
+            if (now - lastTapRef.current < 280) {
+              lastTapRef.current = 0;
+              const next = zoomRef.current > 1.2 ? 1 : 2.5;
+              clampAndSet(next, 0, 0);
+              return;
+            }
+            lastTapRef.current = now;
+            if (zoomRef.current > 1) {
+              dragRef.current = {
+                x: touches[0].pageX,
+                y: touches[0].pageY,
+                px: panRef.current.x,
+                py: panRef.current.y,
+              };
+            }
+          }
+        },
+        onPanResponderMove: (evt) => {
+          const touches = evt.nativeEvent.touches;
+          if (touches.length >= 2) {
+            const dx = touches[0].pageX - touches[1].pageX;
+            const dy = touches[0].pageY - touches[1].pageY;
+            const dist = Math.hypot(dx, dy) || 1;
+            if (!pinchRef.current.dist) {
+              pinchRef.current = { dist, startZoom: zoomRef.current };
+              return;
+            }
+            const nextZ = pinchRef.current.startZoom * (dist / pinchRef.current.dist);
+            clampAndSet(nextZ, panRef.current.x, panRef.current.y);
+          } else if (touches.length === 1 && dragRef.current && zoomRef.current > 1) {
+            const rawDx = touches[0].pageX - dragRef.current.x;
+            const rawDy = touches[0].pageY - dragRef.current.y;
+            const localDx = isRotatedRef.current ? rawDy : rawDx;
+            const localDy = isRotatedRef.current ? -rawDx : rawDy;
+            clampAndSet(zoomRef.current, dragRef.current.px + localDx, dragRef.current.py + localDy);
+          }
+        },
+        onPanResponderRelease: () => {
+          pinchRef.current.dist = 0;
+          dragRef.current = null;
+        },
+        onPanResponderTerminate: () => {
+          pinchRef.current.dist = 0;
+          dragRef.current = null;
+        },
+      }),
+    []
+  );
+
+  if (isImage) {
+    return (
+      <Modal
+        visible={visible}
+        animationType="fade"
+        supportedOrientations={["portrait", "landscape"]}
+        onRequestClose={onClose}
+      >
+        <View style={styles.shotBackdrop}>
+          <View
+            style={[
+              styles.shotFrame,
+              isRotated
+                ? {
+                    width: winH,
+                    height: winW,
+                    transform: [{ rotate: "90deg" }],
+                  }
+                : { width: winW, height: winH },
+            ]}
+          >
+            <View style={[styles.shotHeader, !isRotated && { paddingTop: Platform.OS === "ios" ? 50 : 18 }]}>
+              <Text style={styles.shotTitle} numberOfLines={1} ellipsizeMode="tail">
+                {title}
+              </Text>
+              <View style={styles.shotActions}>
+                <View style={styles.zoomGroup}>
+                  <Pressable
+                    style={styles.zoomBtn}
+                    onPress={() => {
+                      haptics.tap();
+                      clampAndSet(zoomRef.current / 1.4, panRef.current.x, panRef.current.y);
+                    }}
+                  >
+                    <Text style={styles.zoomBtnText}>−</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.zoomPctBtn}
+                    onPress={() => {
+                      haptics.tap();
+                      clampAndSet(1, 0, 0);
+                    }}
+                  >
+                    <Text style={styles.zoomPctText}>{Math.round(zoom * 100)}%</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.zoomBtn}
+                    onPress={() => {
+                      haptics.tap();
+                      clampAndSet(zoomRef.current * 1.4, panRef.current.x, panRef.current.y);
+                    }}
+                  >
+                    <Text style={styles.zoomBtnText}>+</Text>
+                  </Pressable>
+                </View>
+
+                <Pressable
+                  style={styles.iconBtn}
+                  onPress={() => {
+                    haptics.tap();
+                    setPreferLandscape((v) => !v);
+                    clampAndSet(1, 0, 0);
+                  }}
+                >
+                  <Ionicons name="sync-outline" size={17} color={COLORS.text} />
+                </Pressable>
+
+                {onRefresh ? (
+                  <Pressable
+                    style={styles.iconBtn}
+                    onPress={() => {
+                      haptics.tap();
+                      clampAndSet(1, 0, 0);
+                      onRefresh();
+                    }}
+                  >
+                    <Ionicons name="refresh" size={17} color={COLORS.text} />
+                  </Pressable>
+                ) : null}
+
+                <Pressable
+                  style={styles.iconBtn}
+                  onPress={() => {
+                    haptics.tap();
+                    onClose();
+                  }}
+                >
+                  <Ionicons name="close" size={19} color={COLORS.textSecondary} />
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={styles.shotStage} {...panResponder.panHandlers}>
+              <Image
+                source={{ uri: `data:${imageMime};base64,${imageB64}` }}
+                style={[
+                  styles.shotImg,
+                  {
+                    transform: [
+                      { translateX: pan.x },
+                      { translateY: pan.y },
+                      { scale: zoom },
+                    ],
+                  },
+                ]}
+                resizeMode="contain"
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
+    );
+  }
+
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
       <View style={styles.root}>
@@ -682,19 +910,11 @@ export function InspectorModal({
         </View>
 
         <ScrollView contentContainerStyle={styles.scroll}>
-          {imageB64 ? (
-            <Image
-              source={{ uri: `data:${imageMime};base64,${imageB64}` }}
-              style={styles.fullShot}
-              resizeMode="contain"
-            />
-          ) : (
-            <View style={styles.card}>
-              <Text style={styles.mono} selectable>
-                {textContent || "Loading…"}
-              </Text>
-            </View>
-          )}
+          <View style={styles.card}>
+            <Text style={styles.mono} selectable>
+              {textContent || "Loading…"}
+            </Text>
+          </View>
         </ScrollView>
       </View>
     </Modal>
@@ -967,6 +1187,83 @@ const styles = StyleSheet.create({
     height: 460,
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.surface,
+  },
+  shotBackdrop: {
+    flex: 1,
+    backgroundColor: "#000000",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  shotFrame: {
+    backgroundColor: "#000000",
+    flexDirection: "column",
+  },
+  shotHeader: {
+    paddingTop: 12,
+    paddingBottom: 10,
+    paddingHorizontal: 18,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.border,
+  },
+  shotTitle: {
+    flex: 1,
+    minWidth: 0,
+    color: COLORS.text,
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  shotActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexShrink: 0,
+  },
+  zoomGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.surface2,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  zoomBtn: {
+    width: 28,
+    height: 28,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  zoomBtnText: {
+    color: COLORS.text,
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  zoomPctBtn: {
+    paddingHorizontal: 6,
+    height: 28,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  zoomPctText: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  shotStage: {
+    flex: 1,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#050608",
+  },
+  shotImg: {
+    width: "100%",
+    height: "100%",
   },
   mono: {
     color: COLORS.textSecondary,

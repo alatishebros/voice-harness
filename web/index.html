@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=27" />
+  <link rel="stylesheet" href="/static/styles.css?v=29" />
   <title>Mic by Voice Harness</title>
 </head>
 <body>
@@ -466,15 +466,23 @@
     </div>
   </div>
 
-  <!-- Live PC Screen Peek Modal -->
+  <!-- Live PC Screen Peek Modal (Horizontal + Zoomable) -->
   <div id="screen-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="screen-title">
-    <div class="modal-card modal-wide">
-      <div class="modal-head">
+    <div class="modal-card modal-wide screen-modal-card">
+      <div class="modal-head screen-modal-head">
         <div>
           <h3 id="screen-title">Live PC Screen</h3>
           <div id="screen-meta" class="modal-sub">Capturing desktop…</div>
         </div>
         <div class="modal-head-actions">
+          <div class="screen-zoom-group" role="group" aria-label="Zoom controls">
+            <button id="btn-zoom-out" class="btn-ghost btn-sm screen-zoom-btn" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+            <button id="btn-zoom-reset" class="btn-ghost btn-sm screen-zoom-pct" type="button" aria-label="Reset zoom" title="Reset zoom">100%</button>
+            <button id="btn-zoom-in" class="btn-ghost btn-sm screen-zoom-btn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+          </div>
+          <button id="btn-rotate-screen" class="icon-btn" type="button" aria-label="Toggle horizontal or vertical view" title="Rotate view">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
           <button id="btn-download-screen" class="btn-ghost btn-sm hidden" type="button">Save</button>
           <button id="btn-refresh-screen" class="btn-ghost btn-sm" type="button">Refresh</button>
           <button id="btn-close-screen" class="icon-btn" aria-label="Close screen preview">
@@ -482,8 +490,8 @@
           </button>
         </div>
       </div>
-      <div class="screen-stage">
-        <img id="screen-img" class="screen-img hidden" alt="Live PC desktop screenshot" />
+      <div id="screen-stage" class="screen-stage">
+        <img id="screen-img" class="screen-img hidden" alt="Live PC desktop screenshot" draggable="false" />
         <div id="screen-loading" class="screen-loading">
           <span class="banner-spinner"></span>
           <span>Capturing desktop…</span>
@@ -636,6 +644,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=45"></script>
+  <script src="/static/app.js?v=46"></script>
 </body>
 </html>

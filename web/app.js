@@ -3610,9 +3610,184 @@
     onDone();
   }
 
+  // --- Horizontal Screenshot Lightbox + Smooth Pinch/Wheel/Double-Tap Zoom & Pan ---
+  let screenZoom = 1;
+  let screenPanX = 0;
+  let screenPanY = 0;
+  let screenPrefLandscape = true;
+
+  function syncScreenOrientation() {
+    const modal = $("screen-modal");
+    if (!modal) return;
+    const isPortraitViewport = window.innerHeight > window.innerWidth;
+    modal.classList.toggle("is-landscape", Boolean(screenPrefLandscape && isPortraitViewport));
+  }
+
+  function applyScreenTransform() {
+    const img = $("screen-img");
+    const stage = $("screen-stage");
+    if (!img) return;
+    screenZoom = Math.max(1, Math.min(5, screenZoom));
+    if (screenZoom <= 1.01) {
+      screenZoom = 1;
+      screenPanX = 0;
+      screenPanY = 0;
+    } else if (stage) {
+      // Base fitted size (before scale); use offsetWidth/Height so rotation doesn't swap axes
+      const bw = img.offsetWidth || stage.clientWidth || 300;
+      const bh = img.offsetHeight || stage.clientHeight || 200;
+      const sw = stage.clientWidth || bw;
+      const sh = stage.clientHeight || bh;
+      const maxX = Math.max(0, (bw * screenZoom - sw) / 2 + 40);
+      const maxY = Math.max(0, (bh * screenZoom - sh) / 2 + 40);
+      screenPanX = Math.max(-maxX, Math.min(maxX, screenPanX));
+      screenPanY = Math.max(-maxY, Math.min(maxY, screenPanY));
+    }
+    img.style.transform = screenZoom === 1
+      ? ""
+      : `translate3d(${screenPanX.toFixed(1)}px, ${screenPanY.toFixed(1)}px, 0) scale(${screenZoom.toFixed(3)})`;
+    stage?.classList.toggle("is-zoomed", screenZoom > 1);
+    const pct = $("btn-zoom-reset");
+    if (pct) pct.textContent = `${Math.round(screenZoom * 100)}%`;
+  }
+
+  function resetScreenZoom() {
+    screenZoom = 1;
+    screenPanX = 0;
+    screenPanY = 0;
+    applyScreenTransform();
+  }
+
+  function setScreenZoom(nextZoom) {
+    screenZoom = Math.max(1, Math.min(5, nextZoom));
+    applyScreenTransform();
+  }
+
+  function initScreenViewerControls() {
+    const stage = $("screen-stage");
+    const modal = $("screen-modal");
+    if (!stage || !modal) return;
+
+    $("btn-zoom-in")?.addEventListener("click", () => setScreenZoom(screenZoom * 1.4));
+    $("btn-zoom-out")?.addEventListener("click", () => setScreenZoom(screenZoom / 1.4));
+    $("btn-zoom-reset")?.addEventListener("click", () => resetScreenZoom());
+    $("btn-rotate-screen")?.addEventListener("click", () => {
+      screenPrefLandscape = !screenPrefLandscape;
+      syncScreenOrientation();
+      resetScreenZoom();
+    });
+    window.addEventListener("resize", () => {
+      if (!modal.classList.contains("hidden")) {
+        syncScreenOrientation();
+        applyScreenTransform();
+      }
+    });
+
+    const toLocalDelta = (dx, dy) => (
+      modal.classList.contains("is-landscape") ? { x: dy, y: -dx } : { x: dx, y: dy }
+    );
+
+    // Mouse wheel zoom
+    stage.addEventListener("wheel", (e) => {
+      if ($("screen-img")?.classList.contains("hidden")) return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      setScreenZoom(screenZoom * factor);
+    }, { passive: false });
+
+    // Double-click toggle zoom (desktop)
+    stage.addEventListener("dblclick", (e) => {
+      if ($("screen-img")?.classList.contains("hidden")) return;
+      e.preventDefault();
+      setScreenZoom(screenZoom > 1.2 ? 1 : 2.5);
+    });
+
+    // Mouse drag pan
+    let mouseDrag = null;
+    stage.addEventListener("mousedown", (e) => {
+      if (screenZoom <= 1 || e.button !== 0) return;
+      mouseDrag = { x: e.clientX, y: e.clientY, px: screenPanX, py: screenPanY };
+      stage.classList.add("is-dragging");
+      e.preventDefault();
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!mouseDrag) return;
+      const d = toLocalDelta(e.clientX - mouseDrag.x, e.clientY - mouseDrag.y);
+      screenPanX = mouseDrag.px + d.x;
+      screenPanY = mouseDrag.py + d.y;
+      applyScreenTransform();
+    });
+    window.addEventListener("mouseup", () => {
+      if (mouseDrag) {
+        mouseDrag = null;
+        stage.classList.remove("is-dragging");
+      }
+    });
+
+    // Touch pinch-to-zoom, 1-finger pan, and double-tap zoom
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+    let touchDrag = null;
+    let lastTapAt = 0;
+
+    stage.addEventListener("touchstart", (e) => {
+      if ($("screen-img")?.classList.contains("hidden")) return;
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        pinchStartDist = Math.hypot(dx, dy) || 1;
+        pinchStartZoom = screenZoom;
+        touchDrag = null;
+      } else if (e.touches.length === 1) {
+        const now = Date.now();
+        if (now - lastTapAt < 280) {
+          lastTapAt = 0;
+          setScreenZoom(screenZoom > 1.2 ? 1 : 2.5);
+          e.preventDefault();
+          return;
+        }
+        lastTapAt = now;
+        if (screenZoom > 1) {
+          touchDrag = {
+            x: e.touches[0].clientX,
+            y: e.touches[0].clientY,
+            px: screenPanX,
+            py: screenPanY,
+          };
+        }
+      }
+    }, { passive: false });
+
+    stage.addEventListener("touchmove", (e) => {
+      if ($("screen-img")?.classList.contains("hidden")) return;
+      if (e.touches.length === 2 && pinchStartDist > 0) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy) || 1;
+        setScreenZoom(pinchStartZoom * (dist / pinchStartDist));
+      } else if (e.touches.length === 1 && touchDrag && screenZoom > 1) {
+        e.preventDefault();
+        const d = toLocalDelta(e.touches[0].clientX - touchDrag.x, e.touches[0].clientY - touchDrag.y);
+        screenPanX = touchDrag.px + d.x;
+        screenPanY = touchDrag.py + d.y;
+        applyScreenTransform();
+      }
+    }, { passive: false });
+
+    stage.addEventListener("touchend", (e) => {
+      if (e.touches.length < 2) pinchStartDist = 0;
+      if (e.touches.length === 0) touchDrag = null;
+    });
+  }
+  initScreenViewerControls();
+
   function openScreenLightbox(imgB64, caption, mimeType = "image/png") {
     lastScreenPngB64 = imgB64 || "";
     lastScreenMime = mimeType || "image/png";
+    screenPrefLandscape = true;
+    syncScreenOrientation();
+    resetScreenZoom();
     $("screen-modal").classList.remove("hidden");
     $("screen-meta").textContent = caption || "PC Desktop";
     $("screen-loading").classList.add("hidden");
@@ -3625,6 +3800,9 @@
   async function fetchLiveScreenPeek() {
     setMenuOpen(false);
     lastScreenPngB64 = "";
+    screenPrefLandscape = true;
+    syncScreenOrientation();
+    resetScreenZoom();
     $("btn-download-screen")?.classList.add("hidden");
     $("screen-modal").classList.remove("hidden");
     $("screen-meta").textContent = "Capturing desktop…";
