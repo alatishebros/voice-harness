@@ -603,8 +603,8 @@ class VoiceHarnessDesktopApp:
                     self.wfile.write(app._html_bytes)
                     return
 
-                if parsed.path == "/tinyasr.js":
-                    js_path = _resource_root() / "web" / "tinyasr.js"
+                if parsed.path in ("/tinyasr.js", "/tinyasr-worker.js", "/tinyasr-worklet.js"):
+                    js_path = _resource_root() / "web" / parsed.path.lstrip("/")
                     if not js_path.is_file():
                         self.send_response(404)
                         self.end_headers()

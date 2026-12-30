@@ -2444,6 +2444,8 @@
                 if (SEND_CMD_RE.test(combined) && combined.split(/\s+/).length >= 2) {
                   state.recogBuffer = combined.replace(SEND_CMD_RE, "").replace(/[\s,;.!?-]+$/, "").trim();
                   if (state.recogBuffer) {
+                    state.tinyAsrActive = false;
+                    window.VoiceHarnessTinyASR?.stopListening({ cancel: true }).catch(() => {});
                     finishVoiceAndSend();
                     return;
                   }
@@ -2729,7 +2731,7 @@
         stopVizAnim();
         if (state.tinyAsrActive) {
           state.tinyAsrActive = false;
-          window.VoiceHarnessTinyASR?.stopListening().catch(() => {});
+          window.VoiceHarnessTinyASR?.stopListening({ cancel: true }).catch(() => {});
         }
         if (state.recog) {
           try { state.recog.onresult = null; state.recog.onerror = null; state.recog.stop(); } catch {}
@@ -3071,6 +3073,15 @@
           ? "On · Local 34 MB AI speech model (100% offline)"
           : "Local 34 MB AI speech model · 100% offline with Silero VAD"
       );
+      if (state.tinyAsrEnabled && window.VoiceHarnessTinyASR?.isSupported()) {
+        window.VoiceHarnessTinyASR.isCached().then((cached) => {
+          if (cached) {
+            window.VoiceHarnessTinyASR.ensureReady()
+              .then(() => syncDesktopTinyAsrUi("Ready · Cached on disk (100% offline)"))
+              .catch(() => {});
+          }
+        }).catch(() => {});
+      }
       $("btn-tinyasr-off").onclick = () => {
         state.tinyAsrEnabled = false;
         try { localStorage.setItem(DESKTOP_TINYASR_KEY, "0"); } catch {}

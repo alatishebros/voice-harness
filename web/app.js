@@ -3519,9 +3519,15 @@
     const cached = await window.VoiceHarnessTinyASR.isCached();
     updateTinyAsrUi(
       tinyAsrEnabled
-        ? (cached ? "On · Cached on device (34 MB · offline-ready)" : "On · Downloads 34 MB model on first use")
+        ? (cached ? "On · Warming up local model…" : "On · Downloads 34 MB model on first use")
         : (cached ? "Off · Model cached locally (tap On to use)" : "Private 34 MB local AI speech model · zero cloud audio, works offline")
     );
+    // Pre-warm WASM worker in background on page load when enabled + cached so first mic press has 0ms boot delay
+    if (tinyAsrEnabled && cached) {
+      window.VoiceHarnessTinyASR.ensureReady()
+        .then(() => updateTinyAsrUi("Ready · 100% On-Device (Silero VAD · offline)"))
+        .catch(() => updateTinyAsrUi("On · Cached on device (34 MB · offline-ready)"));
+    }
   })();
 
   $("btn-tinyasr-off")?.addEventListener("click", () => {
@@ -4304,6 +4310,10 @@
     if (srStartDelayTimer) { clearTimeout(srStartDelayTimer); srStartDelayTimer = null; }
     clearSrHealthTimer();
     clearSrZombieTimer();
+    if (tinyAsrActive) {
+      tinyAsrActive = false;
+      window.VoiceHarnessTinyASR?.stopListening({ cancel: true }).catch(() => {});
+    }
     if (speechRec) {
       safeStopRec(speechRec);
       speechRec = null;
@@ -4857,7 +4867,7 @@
         onProgress: (p) => {
           updateTinyAsrUi(`${p.stage} (${p.pct}%)`);
           if (recording && tinyAsrActive) {
-            setVoiceStageHint(`${p.stage} ${p.loadedMb}/${p.totalMb} MB`);
+            setVoiceCmdHint(`${p.stage} ${p.loadedMb}/${p.totalMb} MB (${p.pct}%)`);
           }
         },
         onResult: (finalText, interimText) => {
@@ -4867,39 +4877,46 @@
           vadSpeechDetected = true;
           clearFollowUpIdleTimer();
           pulseSpeakingLight();
-          if (/\b(?:cancel|never\s*mind|abort|forget\s+it)\b/i.test(combined) && combined.split(/\s+/).length <= 3) {
+          const buzz = parseBuzzCommand(combined, voiceHoldMode);
+          if (buzz && buzz.kind === "abort" && combined.split(/\s+/).length <= 4) {
             stopVoice(true);
             return;
           }
-          if (/\b(?:go|send\s+it|send)\s*[.!?]*$/i.test(combined) && combined.split(/\s+/).length >= 2) {
-            const stripped = combined.replace(/\b(?:go|send\s+it|send)\s*[.!?]*$/i, "").replace(/[\s,;.!?-]+$/, "").trim();
-            voiceFinalBuf = stripped;
+          const so = parseSignOff(combined);
+          if (so.matched && so.prompt && so.prompt.length >= 2) {
+            voiceFinalBuf = so.prompt;
             voiceInterimBuf = "";
-            if (stripped) {
-              stopVoice(false);
-              return;
-            }
+            tinyAsrActive = false;
+            window.VoiceHarnessTinyASR?.stopListening({ cancel: true }).catch(() => {});
+            lastMicSubmitAt = Date.now();
+            flashLed("send", 800);
+            finalizeAndSendVoice(so.prompt);
+            return;
           }
           voiceFinalBuf = finalText || "";
           voiceInterimBuf = interimText || "";
-          renderVoiceTranscript();
+          renderLiveTranscript(voiceFinalBuf, voiceInterimBuf);
+          btnSendVoice?.classList.toggle("hidden", !combined);
           updateMicGoUi();
-          if (handsFree || autoSendSilence) {
-            scheduleSilenceAutoSend(combined);
+          if (handsFree) {
+            scheduleSilenceAutoSend();
           }
         },
         onError: (err) => {
           tinyAsrActive = false;
-          showToast(err?.message || "TinyASR error — falling back to browser voice");
+          showVoiceStatus("TinyASR error: " + (err?.message || "audio error"), 2800);
           if (recording) stopVoice(true);
         },
-      }).then(() => {
-        if (recording && tinyAsrActive) {
-          updateTinyAsrUi("Ready · 100% On-Device (Silero VAD)");
+      }).then((sess) => {
+        if (sess && recording && tinyAsrActive) {
+          updateTinyAsrUi("Ready · 100% On-Device (Silero VAD · offline)");
+          setVoiceCmdHint('Say <b>"Go"</b>, <b>"Send"</b>, or <b>"Cancel"</b>…');
         }
       }).catch((err) => {
         tinyAsrActive = false;
-        updateTinyAsrUi("Off · " + (err?.message || "Could not start TinyASR"));
+        const msg = err?.message || "Could not start TinyASR";
+        updateTinyAsrUi("Error · " + msg);
+        showVoiceStatus("TinyASR: " + msg, 3200);
         if (recording) stopVoice(true);
       });
       return;
@@ -5241,7 +5258,7 @@
       if (showAbortCue) flashLed("cancel", 650);
       if (tinyAsrActive) {
         tinyAsrActive = false;
-        window.VoiceHarnessTinyASR?.stopListening().catch(() => {});
+        window.VoiceHarnessTinyASR?.stopListening({ cancel: true }).catch(() => {});
       }
       if (speechRec) {
         const liveRec = speechRec;
@@ -5264,20 +5281,28 @@
     if (tinyAsrActive) {
       tinyAsrActive = false;
       const liveText = getCombinedVoiceText();
-      window.VoiceHarnessTinyASR?.stopListening()
+      if (voiceStageLabel) voiceStageLabel.textContent = "FINISHING…";
+      window.VoiceHarnessTinyASR?.stopListening({ cancel: false })
         .then((finalPass) => {
-          const best = String(finalPass || liveText || "").replace(/\b(?:go|send\s+it|send)\s*[.!?]*$/i, "").replace(/[\s,;.!?-]+$/, "").trim();
+          const raw = String(finalPass || liveText || "").trim();
+          const so = parseSignOff(raw);
+          const best = String(so.matched && so.prompt ? so.prompt : raw).replace(/[\s,;.!?-]+$/, "").trim();
           if (best) {
             lastMicSubmitAt = Date.now();
             flashLed("send", 800);
             finalizeAndSendVoice(best);
           } else {
             closeVoiceStage();
+            showVoiceStatus("Didn't catch anything — try again", 2400);
           }
         })
         .catch(() => {
-          if (liveText) finalizeAndSendVoice(liveText);
-          else closeVoiceStage();
+          if (liveText) {
+            finalizeAndSendVoice(liveText);
+          } else {
+            closeVoiceStage();
+            showVoiceStatus("Didn't catch anything — try again", 2400);
+          }
         });
       return;
     }
