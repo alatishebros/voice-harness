@@ -3498,6 +3498,60 @@
   $("btn-stop-speaking")?.addEventListener("click", handleStopSpeakingTap);
   $("btn-dock-stop-speaking")?.addEventListener("click", handleStopSpeakingTap);
 
+  // --- On-Device Voice (TinyASR WebAssembly) ---
+  const TINYASR_KEY = "vh_tinyasr_enabled";
+  let tinyAsrEnabled = localStorage.getItem(TINYASR_KEY) === "1";
+  let tinyAsrActive = false;
+
+  function updateTinyAsrUi(statusText) {
+    $("btn-tinyasr-off")?.classList.toggle("active", !tinyAsrEnabled);
+    $("btn-tinyasr-on")?.classList.toggle("active", tinyAsrEnabled);
+    const desc = $("tinyasr-status-desc");
+    if (desc && statusText) desc.textContent = statusText;
+  }
+
+  (async () => {
+    if (!window.VoiceHarnessTinyASR?.isSupported()) {
+      tinyAsrEnabled = false;
+      updateTinyAsrUi("Not supported in this browser");
+      return;
+    }
+    const cached = await window.VoiceHarnessTinyASR.isCached();
+    updateTinyAsrUi(
+      tinyAsrEnabled
+        ? (cached ? "On · Cached on device (34 MB · offline-ready)" : "On · Downloads 34 MB model on first use")
+        : (cached ? "Off · Model cached locally (tap On to use)" : "Private 34 MB local AI speech model · zero cloud audio, works offline")
+    );
+  })();
+
+  $("btn-tinyasr-off")?.addEventListener("click", () => {
+    tinyAsrEnabled = false;
+    try { localStorage.setItem(TINYASR_KEY, "0"); } catch (_) {}
+    updateTinyAsrUi("Off · Using browser voice recognition");
+  });
+
+  $("btn-tinyasr-on")?.addEventListener("click", async () => {
+    if (!window.VoiceHarnessTinyASR?.isSupported()) {
+      showToast("On-device TinyASR is not supported in this browser.");
+      return;
+    }
+    tinyAsrEnabled = true;
+    try { localStorage.setItem(TINYASR_KEY, "1"); } catch (_) {}
+    updateTinyAsrUi("Downloading TinyASR (34 MB)…");
+    try {
+      await window.VoiceHarnessTinyASR.ensureReady((p) => {
+        updateTinyAsrUi(`${p.stage} ${p.loadedMb}/${p.totalMb} MB (${p.pct}%)`);
+      });
+      updateTinyAsrUi("Ready · 100% On-Device (Silero VAD · offline)");
+      showToast("On-Device Voice (TinyASR) ready!");
+    } catch (err) {
+      tinyAsrEnabled = false;
+      try { localStorage.setItem(TINYASR_KEY, "0"); } catch (_) {}
+      updateTinyAsrUi("Failed: " + (err?.message || "download error"));
+      showToast("Could not load TinyASR: " + (err?.message || err));
+    }
+  });
+
   async function speakText(text, opts = {}) {
     let revealed = false;
     const fireReveal = () => {
@@ -4791,6 +4845,66 @@
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
+    // On-Device TinyASR (WebAssembly + Silero VAD) when enabled by user
+    if (tinyAsrEnabled && window.VoiceHarnessTinyASR?.isSupported()) {
+      setRecordingUi(true);
+      syncWakeLock();
+      openVoiceStage(stageLabel, stagePlaceholder || "Listening on-device (TinyASR)…");
+      armFollowUpTimeout();
+      tinyAsrActive = true;
+      window.VoiceHarnessTinyASR.startListening({
+        lang: "en",
+        onProgress: (p) => {
+          updateTinyAsrUi(`${p.stage} (${p.pct}%)`);
+          if (recording && tinyAsrActive) {
+            setVoiceStageHint(`${p.stage} ${p.loadedMb}/${p.totalMb} MB`);
+          }
+        },
+        onResult: (finalText, interimText) => {
+          if (!recording || !tinyAsrActive || voiceCancelled || voiceSubmitted) return;
+          const combined = [finalText, interimText].filter(Boolean).join(" ").trim();
+          if (!combined) return;
+          vadSpeechDetected = true;
+          clearFollowUpIdleTimer();
+          pulseSpeakingLight();
+          if (/\b(?:cancel|never\s*mind|abort|forget\s+it)\b/i.test(combined) && combined.split(/\s+/).length <= 3) {
+            stopVoice(true);
+            return;
+          }
+          if (/\b(?:go|send\s+it|send)\s*[.!?]*$/i.test(combined) && combined.split(/\s+/).length >= 2) {
+            const stripped = combined.replace(/\b(?:go|send\s+it|send)\s*[.!?]*$/i, "").replace(/[\s,;.!?-]+$/, "").trim();
+            voiceFinalBuf = stripped;
+            voiceInterimBuf = "";
+            if (stripped) {
+              stopVoice(false);
+              return;
+            }
+          }
+          voiceFinalBuf = finalText || "";
+          voiceInterimBuf = interimText || "";
+          renderVoiceTranscript();
+          updateMicGoUi();
+          if (handsFree || autoSendSilence) {
+            scheduleSilenceAutoSend(combined);
+          }
+        },
+        onError: (err) => {
+          tinyAsrActive = false;
+          showToast(err?.message || "TinyASR error — falling back to browser voice");
+          if (recording) stopVoice(true);
+        },
+      }).then(() => {
+        if (recording && tinyAsrActive) {
+          updateTinyAsrUi("Ready · 100% On-Device (Silero VAD)");
+        }
+      }).catch((err) => {
+        tinyAsrActive = false;
+        updateTinyAsrUi("Off · " + (err?.message || "Could not start TinyASR"));
+        if (recording) stopVoice(true);
+      });
+      return;
+    }
+
     // Direct MediaRecorder fallback ONLY if browser has no Web Speech API at all
     if (!SR) {
       setRecordingUi(true);
@@ -5125,6 +5239,10 @@
     if (cancel) {
       const showAbortCue = !opts.silentFollowUpEnd;
       if (showAbortCue) flashLed("cancel", 650);
+      if (tinyAsrActive) {
+        tinyAsrActive = false;
+        window.VoiceHarnessTinyASR?.stopListening().catch(() => {});
+      }
       if (speechRec) {
         const liveRec = speechRec;
         speechRec = null;
@@ -5143,6 +5261,27 @@
     }
 
     // Tapping mic button or GO while recording ALWAYS acts as GO — submit immediately!
+    if (tinyAsrActive) {
+      tinyAsrActive = false;
+      const liveText = getCombinedVoiceText();
+      window.VoiceHarnessTinyASR?.stopListening()
+        .then((finalPass) => {
+          const best = String(finalPass || liveText || "").replace(/\b(?:go|send\s+it|send)\s*[.!?]*$/i, "").replace(/[\s,;.!?-]+$/, "").trim();
+          if (best) {
+            lastMicSubmitAt = Date.now();
+            flashLed("send", 800);
+            finalizeAndSendVoice(best);
+          } else {
+            closeVoiceStage();
+          }
+        })
+        .catch(() => {
+          if (liveText) finalizeAndSendVoice(liveText);
+          else closeVoiceStage();
+        });
+      return;
+    }
+
     if (voiceEditBox && !voiceEditBox.classList.contains("hidden")) {
       voiceFinalBuf = voiceEditBox.value.replace(/\s+/g, " ").trim();
       voiceInterimBuf = "";

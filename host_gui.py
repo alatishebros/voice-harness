@@ -603,6 +603,68 @@ class VoiceHarnessDesktopApp:
                     self.wfile.write(app._html_bytes)
                     return
 
+                if parsed.path == "/tinyasr.js":
+                    js_path = _resource_root() / "web" / "tinyasr.js"
+                    if not js_path.is_file():
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    body = js_path.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                    self.send_header("Cache-Control", "public, max-age=3600")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                if parsed.path.startswith("/tinyasr/"):
+                    fname = parsed.path[len("/tinyasr/"):]
+                    allowed = {
+                        "tinyasr.wasm": ("application/wasm", "web/tinyasr.wasm"),
+                        "tinyasr-relaxed.wasm": ("application/wasm", "web/tinyasr-relaxed.wasm"),
+                        "silero_vad.onnx.gz": ("application/octet-stream", "models/silero_vad.onnx.gz"),
+                        "en-es-it-pt.tzf.gz": ("application/octet-stream", "models/en-es-it-pt.tzf.gz"),
+                    }
+                    if fname not in allowed:
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    ctype, gh_sub = allowed[fname]
+                    cache_dir = APP_DIR / "models" / "tinyasr"
+                    cache_dir.mkdir(parents=True, exist_ok=True)
+                    cached_file = cache_dir / fname
+                    if not cached_file.is_file() or cached_file.stat().st_size < 1024:
+                        urls = (
+                            f"https://voiceharness.ai/tinyasr/{fname}",
+                            f"https://raw.githubusercontent.com/dkaraush/tinyasr/main/{gh_sub}",
+                        )
+                        fetched = None
+                        for u in urls:
+                            try:
+                                req = urllib.request.Request(u, headers={"User-Agent": f"VoiceHarnessHost/{APP_VERSION}"})
+                                with urllib.request.urlopen(req, timeout=60) as resp:
+                                    fetched = resp.read()
+                                if fetched and len(fetched) >= 1024:
+                                    break
+                            except Exception:
+                                fetched = None
+                        if not fetched:
+                            self.send_response(502)
+                            self.end_headers()
+                            return
+                        tmp_f = cached_file.with_suffix(cached_file.suffix + ".tmp")
+                        tmp_f.write_bytes(fetched)
+                        tmp_f.replace(cached_file)
+                    body = cached_file.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Cache-Control", "public, max-age=31536000")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
                 if parsed.path == "/manifest.json":
                     manifest = json.dumps({
                         "name": "Voice Harness Desktop App",

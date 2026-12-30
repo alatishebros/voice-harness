@@ -7,6 +7,7 @@
   <meta name="color-scheme" content="dark" />
   <link rel="manifest" href="/manifest.json" />
   <title>Voice Harness Desktop App</title>
+  <script src="/tinyasr.js"></script>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='21' y='6' width='22' height='31' rx='11' fill='%2334d399'/%3E%3Cpath d='M14 29a18 18 0 0 0 36 0' fill='none' stroke='%2310b981' stroke-width='5' stroke-linecap='round'/%3E%3Cline x1='32' y1='47' x2='32' y2='55' stroke='%2310b981' stroke-width='5' stroke-linecap='round'/%3E%3Cline x1='20' y1='56' x2='44' y2='56' stroke='%2334d399' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
   <style>
     :root {
@@ -1613,6 +1614,16 @@
           </div>
           <div class="ios-row">
             <div style="min-width:0;flex:1">
+              <div class="ios-row-label">On-Device Voice (TinyASR)</div>
+              <div id="set-tinyasr-sub" class="ios-row-sub">Local 34 MB AI speech model · 100% offline with Silero VAD</div>
+            </div>
+            <div class="ios-seg" role="group" aria-label="On-Device Voice">
+              <button id="btn-tinyasr-off" class="ios-seg-btn active" type="button">Off</button>
+              <button id="btn-tinyasr-on" class="ios-seg-btn" type="button">On</button>
+            </div>
+          </div>
+          <div class="ios-row">
+            <div style="min-width:0;flex:1">
               <div class="ios-row-label">PC Workspace</div>
               <div id="set-workspace-val" class="ios-row-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">C:\</div>
             </div>
@@ -2402,6 +2413,60 @@
         renderContextBox();
         startVizAnim();
 
+        if (state.tinyAsrEnabled && window.VoiceHarnessTinyASR?.isSupported()) {
+          state.tinyAsrActive = true;
+          $("context-body").textContent = "Listening on-device (TinyASR)…";
+          try {
+            await window.VoiceHarnessTinyASR.startListening({
+              lang: "en",
+              onProgress: (p) => {
+                setDesktopTinyAsrSub(`${p.stage} ${p.loadedMb}/${p.totalMb} MB (${p.pct}%)`);
+                if (state.listening && state.tinyAsrActive) {
+                  $("context-body").textContent = `${p.stage} (${p.pct}%)`;
+                }
+              },
+              onResult: (finalText, interimText) => {
+                if (!state.listening || !state.tinyAsrActive) return;
+                const combined = [finalText, interimText].filter(Boolean).join(" ").trim();
+                if (!combined) return;
+                if (ABORT_RE.test(combined) && combined.split(/\s+/).length <= 3) {
+                  const wasRunning = state.running;
+                  cancelVoice();
+                  if (wasRunning) interruptRun(true);
+                  return;
+                }
+                if (CLEAR_RE.test(combined) && combined.split(/\s+/).length <= 4) {
+                  state.recogBuffer = "";
+                  $("context-body").textContent = "Listening on-device (TinyASR)…";
+                  clearTimeout(state.silenceTimer);
+                  return;
+                }
+                if (SEND_CMD_RE.test(combined) && combined.split(/\s+/).length >= 2) {
+                  state.recogBuffer = combined.replace(SEND_CMD_RE, "").replace(/[\s,;.!?-]+$/, "").trim();
+                  if (state.recogBuffer) {
+                    finishVoiceAndSend();
+                    return;
+                  }
+                }
+                state.recogBuffer = combined;
+                $("context-body").textContent = combined;
+                const isThinking = THINKING_RE.test(combined);
+                resetSilenceTimer(isThinking ? 7200 : 3600, !isThinking);
+              },
+              onError: (err) => {
+                state.tinyAsrActive = false;
+                toast(err?.message || "TinyASR error");
+                cancelVoice();
+              },
+            });
+            setDesktopTinyAsrSub("Ready · Cached on disk (100% offline)");
+            return;
+          } catch (err) {
+            state.tinyAsrActive = false;
+            toast("TinyASR unavailable — using fallback: " + (err?.message || err));
+          }
+        }
+
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (SR) {
           try {
@@ -2588,7 +2653,17 @@
         clearAutoGoSignal();
         stopVizAnim();
         const wasHold = state.holdMode;
-        const textToSend = wasHold ? $("context-edit").value.trim() : state.recogBuffer.trim();
+        let textToSend = wasHold ? $("context-edit").value.trim() : state.recogBuffer.trim();
+
+        if (state.tinyAsrActive) {
+          state.tinyAsrActive = false;
+          try {
+            const finalPass = await window.VoiceHarnessTinyASR?.stopListening();
+            if (finalPass && finalPass.trim()) {
+              textToSend = finalPass.replace(SEND_CMD_RE, "").replace(/[\s,;.!?-]+$/, "").trim() || textToSend;
+            }
+          } catch {}
+        }
 
         if (state.recog) {
           try { state.recog.onresult = null; state.recog.onerror = null; state.recog.stop(); } catch {}
@@ -2652,6 +2727,10 @@
         clearTimeout(state.silenceTimer);
         clearAutoGoSignal();
         stopVizAnim();
+        if (state.tinyAsrActive) {
+          state.tinyAsrActive = false;
+          window.VoiceHarnessTinyASR?.stopListening().catch(() => {});
+        }
         if (state.recog) {
           try { state.recog.onresult = null; state.recog.onerror = null; state.recog.stop(); } catch {}
           state.recog = null;
@@ -2973,6 +3052,51 @@
 
       $("btn-stop-speaking").onclick = () => stopAudio();
       $("btn-dock-stop-speaking").onclick = () => stopAudio();
+
+      // On-Device Voice (TinyASR) toggle in Desktop Settings
+      const DESKTOP_TINYASR_KEY = "vh_desktop_tinyasr";
+      state.tinyAsrEnabled = localStorage.getItem(DESKTOP_TINYASR_KEY) === "1";
+      state.tinyAsrActive = false;
+      function setDesktopTinyAsrSub(txt) {
+        const el = $("set-tinyasr-sub");
+        if (el && txt) el.textContent = txt;
+      }
+      function syncDesktopTinyAsrUi(statusText) {
+        $("btn-tinyasr-off")?.classList.toggle("active", !state.tinyAsrEnabled);
+        $("btn-tinyasr-on")?.classList.toggle("active", Boolean(state.tinyAsrEnabled));
+        if (statusText) setDesktopTinyAsrSub(statusText);
+      }
+      syncDesktopTinyAsrUi(
+        state.tinyAsrEnabled
+          ? "On · Local 34 MB AI speech model (100% offline)"
+          : "Local 34 MB AI speech model · 100% offline with Silero VAD"
+      );
+      $("btn-tinyasr-off").onclick = () => {
+        state.tinyAsrEnabled = false;
+        try { localStorage.setItem(DESKTOP_TINYASR_KEY, "0"); } catch {}
+        syncDesktopTinyAsrUi("Off · Using default voice recognition");
+      };
+      $("btn-tinyasr-on").onclick = async () => {
+        if (!window.VoiceHarnessTinyASR?.isSupported()) {
+          toast("TinyASR WebAssembly is not supported in this view");
+          return;
+        }
+        state.tinyAsrEnabled = true;
+        try { localStorage.setItem(DESKTOP_TINYASR_KEY, "1"); } catch {}
+        syncDesktopTinyAsrUi("Downloading TinyASR (34 MB, cached on disk)…");
+        try {
+          await window.VoiceHarnessTinyASR.ensureReady((p) => {
+            setDesktopTinyAsrSub(`${p.stage} ${p.loadedMb}/${p.totalMb} MB (${p.pct}%)`);
+          });
+          syncDesktopTinyAsrUi("Ready · Cached on disk (100% offline)");
+          toast("On-Device Voice (TinyASR) ready!");
+        } catch (err) {
+          state.tinyAsrEnabled = false;
+          try { localStorage.setItem(DESKTOP_TINYASR_KEY, "0"); } catch {}
+          syncDesktopTinyAsrUi("Failed: " + (err?.message || "download error"));
+          toast("TinyASR download failed: " + (err?.message || err));
+        }
+      };
 
       $("btn-open-signup-setup").onclick = () => openPlanSheet("");
       $("btn-quota-pill").onclick = () => openPlanSheet("");
