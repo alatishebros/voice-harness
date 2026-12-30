@@ -1,0 +1,93 @@
+{
+  "expo": {
+    "name": "Voice Harness",
+    "slug": "voice-harness",
+    "scheme": "voiceharness",
+    "version": "1.0.6",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#000000",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#000000"
+    },
+    "ios": {
+      "bundleIdentifier": "app.voiceharness.mobile",
+      "buildNumber": "7",
+      "supportsTablet": true,
+      "backgroundColor": "#000000",
+      "associatedDomains": [
+        "applinks:mic.voiceharness.ai",
+        "applinks:voiceharness.ai",
+        "applinks:mic.voiceharness.app",
+        "applinks:voiceharness.app"
+      ],
+      "infoPlist": {
+        "CFBundleDisplayName": "Voice Harness",
+        "NSCameraUsageDescription": "Voice Harness uses your camera to scan your PC's pairing QR code.",
+        "NSMicrophoneUsageDescription": "Allow Voice Harness to listen for voice commands and Hey Mic.",
+        "NSSpeechRecognitionUsageDescription": "Allow Voice Harness to recognize spoken commands on-device.",
+        "NSPhotoLibraryUsageDescription": "Voice Harness uses your photo library only when you choose to save or share a desktop screenshot.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "app.voiceharness.mobile",
+      "versionCode": 8,
+      "backgroundColor": "#000000",
+      "adaptiveIcon": {
+        "backgroundColor": "#000000",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.VIBRATE",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.POST_NOTIFICATIONS"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Voice Harness to scan your PC's pairing QR code."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Voice Harness to record voice commands for your PC.",
+          "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow Voice Harness to listen for voice commands and Hey Mic.",
+          "speechRecognitionPermission": "Allow Voice Harness to recognize spoken commands on-device."
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000000",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180
+        }
+      ]
+    ]
+  }
+}

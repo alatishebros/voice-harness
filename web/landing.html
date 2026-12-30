@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta name="description" content="Voice Harness lets you control your Mac or Windows PC from your phone using natural voice. End-to-end encrypted, works with Gemini, Claude, OpenAI, DeepSeek, Grok, or local Ollama." />
+  <link rel="canonical" href="https://voiceharness.ai/" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Voice Harness" />
+  <meta property="og:title" content="Voice Harness — Talk to Your Mac or PC from Anywhere" />
+  <meta property="og:description" content="Control your computer from your phone using voice. End-to-end encrypted desktop + mobile companion app for Mac, Windows, iOS, and Android." />
+  <meta property="og:url" content="https://voiceharness.ai/" />
+  <meta property="og:image" content="https://voiceharness.ai/og-image.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@VoiceHarnessApp" />
+  <meta name="twitter:title" content="Voice Harness — Talk to Your Mac or PC from Anywhere" />
+  <meta name="twitter:description" content="Control your computer from your phone using voice. End-to-end encrypted companion app for Mac, Windows, iOS, and Android." />
+  <meta name="twitter:image" content="https://voiceharness.ai/og-image.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <title>Voice Harness — Talk to Your Mac or PC from Anywhere</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://voiceharness.ai/#organization",
+        "name": "Voice Harness",
+        "url": "https://voiceharness.ai/",
+        "logo": "https://voiceharness.ai/icon-512.png",
+        "email": "support@voiceharness.ai",
+        "sameAs": [
+          "https://x.com/VoiceHarnessApp",
+          "https://github.com/alatishebros/voice-harness"
+        ]
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://voiceharness.ai/#website",
+        "url": "https://voiceharness.ai/",
+        "name": "Voice Harness",
+        "alternateName": ["VoiceHarness", "Mic by Voice Harness"],
+        "publisher": { "@id": "https://voiceharness.ai/#organization" }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "name": "Voice Harness",
+        "alternateName": "Mic by Voice Harness",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Windows, macOS, iOS, Android, Web",
+        "url": "https://voiceharness.ai/",
+        "downloadUrl": "https://voiceharness.ai/download",
+        "image": "https://voiceharness.ai/og-image.jpg",
+        "description": "End-to-end encrypted voice companion that lets you talk to and control your Mac or Windows PC from your phone using AI.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "publisher": { "@id": "https://voiceharness.ai/#organization" }
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #0a0a0c;
+      --surface-2: #121216;
+      --border: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text: #ffffff;
+      --muted: #8e8e98;
+      --accent: #34d399;
+      --cyan: #38bdf8;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    .glow-bg {
+      position: fixed;
+      top: -180px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(820px, 110vw);
+      height: 460px;
+      background: radial-gradient(ellipse at center, rgba(52, 211, 153, 0.13) 0%, rgba(56, 189, 248, 0.06) 42%, transparent 72%);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .wrap {
+      position: relative;
+      z-index: 1;
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 0 22px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: rgba(0, 0, 0, 0.72);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .nav {
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 16px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 600;
+      font-size: 15.5px;
+      letter-spacing: -0.02em;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--cyan));
+      box-shadow: 0 0 14px rgba(52, 211, 153, 0.7);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .nav-link {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      padding: 8px 12px;
+      border-radius: 999px;
+      transition: color 0.16s ease, background 0.16s ease;
+    }
+    .nav-link:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+      border-radius: 999px;
+      font-weight: 600;
+      font-size: 14px;
+      padding: 12px 22px;
+      transition: transform 0.15s ease, opacity 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+      cursor: pointer;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-sm { padding: 8px 16px; font-size: 13px; }
+    .btn-primary {
+      background: #ffffff;
+      color: #000000;
+    }
+    .btn-primary:hover { opacity: 0.9; }
+    .btn-accent {
+      background: linear-gradient(135deg, var(--accent), #10b981);
+      color: #000000;
+      box-shadow: 0 0 32px rgba(52, 211, 153, 0.25);
+    }
+    .btn-accent:hover { opacity: 0.92; }
+    .btn-ghost {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+    }
+    .btn-ghost:hover { background: var(--surface-2); border-color: rgba(255, 255, 255, 0.32); }
+
+    .hero {
+      padding: 88px 0 64px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(52, 211, 153, 0.30);
+      background: rgba(52, 211, 153, 0.08);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      margin-bottom: 24px;
+    }
+    .hero h1 {
+      font-size: clamp(38px, 6.8vw, 66px);
+      font-weight: 600;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+      max-width: 780px;
+      margin-bottom: 20px;
+      background: linear-gradient(180deg, #ffffff 0%, #b5b5c2 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero p {
+      font-size: clamp(16px, 2.2vw, 19px);
+      color: var(--muted);
+      max-width: 600px;
+      line-height: 1.6;
+      margin-bottom: 34px;
+      font-weight: 400;
+    }
+    .hero-ctas {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 42px;
+    }
+    .orb-showcase {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 20px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .orb-mini {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 18px var(--accent);
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+    .orb-showcase code {
+      font-family: var(--font-mono);
+      color: var(--text);
+      font-size: 12.5px;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.55; transform: scale(0.86); }
+    }
+
+    .section {
+      padding: 46px 0;
+    }
+    .section-head {
+      text-align: center;
+      margin-bottom: 32px;
+    }
+    .section-head .eyebrow {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 8px;
+    }
+    .section-head h2 {
+      font-size: clamp(24px, 4vw, 34px);
+      font-weight: 600;
+      letter-spacing: -0.03em;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+    }
+    @media (max-width: 760px) {
+      .grid-3, .grid-2 { grid-template-columns: 1fr; }
+      .hero { padding: 62px 0 42px; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .step-num {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .card h3 {
+      font-size: 16.5px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+    .card p {
+      font-size: 13.8px;
+      color: var(--muted);
+      line-height: 1.58;
+    }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .pill {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: #d4d4dc;
+    }
+    .pill.em { border-color: rgba(52, 211, 153, 0.35); color: var(--accent); }
+
+    .cta-box {
+      margin: 28px 0 70px;
+      background: linear-gradient(180deg, rgba(16, 16, 20, 0.95), rgba(9, 9, 11, 0.98));
+      border: 1px solid var(--border-strong);
+      border-radius: 26px;
+      padding: 42px 26px;
+      text-align: center;
+    }
+    .cta-box h2 {
+      font-size: clamp(24px, 4vw, 32px);
+      letter-spacing: -0.03em;
+      margin-bottom: 10px;
+    }
+    .cta-box p {
+      color: var(--muted);
+      font-size: 15px;
+      max-width: 520px;
+      margin: 0 auto 26px;
+      line-height: 1.55;
+    }
+
+    footer {
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+      padding: 28px 0 42px;
+      color: var(--muted);
+      font-size: 12.5px;
+    }
+    .foot-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .foot-links { display: flex; gap: 18px; }
+    .foot-links a { color: var(--muted); text-decoration: none; }
+    .foot-links a:hover { color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="glow-bg" aria-hidden="true"></div>
+
+  <header>
+    <nav class="nav">
+      <a class="brand" href="/">
+        <span class="brand-dot"></span>
+        <span>Voice Harness</span>
+      </a>
+      <div class="nav-links">
+        <a class="nav-link" href="/about">About</a>
+        <a class="nav-link" href="/download">Download</a>
+        <a class="btn btn-primary btn-sm" href="https://mic.voiceharness.ai">Open Mic →</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="kicker">MEET MIC · ZERO-KNOWLEDGE VOICE AI</div>
+      <h1>Talk to your PC from anywhere.</h1>
+      <p>
+        Check running scripts, open apps, inspect your desktop, and ship work hands-free from your phone.
+        Bring your own Gemini, OpenAI, Claude, DeepSeek, xAI, or local Ollama API key — end-to-end encrypted.
+      </p>
+      <div class="hero-ctas">
+        <a class="btn btn-accent" href="/download">Download &amp; Get Started</a>
+        <a class="btn btn-ghost" href="https://mic.voiceharness.ai">Open Mic →</a>
+      </div>
+      <div class="orb-showcase">
+        <span class="orb-mini"></span>
+        <span><code>"Hey Mic, check what's running on my PC"</code></span>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <div class="eyebrow">3-STEP SETUP</div>
+        <h2>Up and running in 60 seconds</h2>
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <span class="step-num">1</span>
+          <h3>Install Voice Harness Desktop App</h3>
+          <p>Download the Voice Harness Desktop App on your PC and connect your own Gemini, OpenAI, Claude, DeepSeek, Grok, or free local Ollama model.</p>
+        </div>
+        <div class="card">
+          <span class="step-num">2</span>
+          <h3>Scan QR or Enter ID + PIN</h3>
+          <p>Pair your phone with <strong>Mic by Voice Harness</strong> at <strong>mic.voiceharness.ai</strong> using your permanent 9-digit Device ID and 8-character Pairing PIN. Zero port-forwarding.</p>
+        </div>
+        <div class="card">
+          <span class="step-num">3</span>
+          <h3>Speak Naturally</h3>
+          <p>Tap the orb, hold to talk, or enable Voice Wake and say <strong>"Hey Mic"</strong> to control your PC completely hands-free.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <div class="eyebrow">BUILT FOR MOMENTUM</div>
+        <h2>Hands-free precision, serious OpSec</h2>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Launch Tools &amp; Check Live Work</h3>
+          <p>Speak naturally and Mic handles the rest — inspect running processes, check git diffs, peek at your screen, or launch your coding harnesses hands-free.</p>
+          <div class="pill-row">
+            <span class="pill em">"Open Claude Code"</span>
+            <span class="pill">"Open Codex"</span>
+            <span class="pill">"Open Cursor"</span>
+            <span class="pill">"Open Antigravity"</span>
+            <span class="pill">"Take a screenshot of my PC screen"</span>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Natural Pace, Smart Silence</h3>
+          <p>Pause to think mid-sentence without getting cut off. Mic understands natural pauses, cleans up speech in context with your workspace, and displays replies on a persistent teleprompter.</p>
+        </div>
+        <div class="card">
+          <h3>Zero-Knowledge E2EE &amp; OpSec</h3>
+          <p>All prompts, outputs, and screen peeks are AES-256-GCM encrypted before leaving your device. Host-secret binding blocks Device ID hijacking, connected devices are logged locally on your PC, and 1-click PIN rotation kicks lost phones instantly.</p>
+        </div>
+        <div class="card">
+          <h3>Bring Your Own Key (BYOK)</h3>
+          <p>No subscription, no markup, and zero account required. Plug in your own Gemini, OpenAI, Claude, DeepSeek, Grok, or local Ollama API key — keys stay strictly on your PC.</p>
+          <div class="pill-row">
+            <span class="pill">Gemini</span>
+            <span class="pill">OpenAI</span>
+            <span class="pill">Claude</span>
+            <span class="pill">DeepSeek</span>
+            <span class="pill">xAI Grok</span>
+            <span class="pill">Ollama</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-box">
+      <h2>Ready to put your PC on voice command?</h2>
+      <p>Download the lightweight desktop host for your computer, then open Mic on your phone.</p>
+      <div class="hero-ctas" style="margin-bottom:0">
+        <a class="btn btn-primary" href="/download">Download &amp; Get Started</a>
+        <a class="btn btn-ghost" href="https://mic.voiceharness.ai">Open Mic →</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot-row">
+      <span>© 2026 Voice Harness · Zero-Knowledge Edge Relay</span>
+      <div class="foot-links">
+        <a href="https://mic.voiceharness.ai">Open Mic</a>
+        <a href="/download">Download</a>
+        <a href="https://github.com/alatishebros/voice-harness" target="_blank" rel="noopener">Open Source (GitHub)</a>
+        <a href="/about">About &amp; Contact</a>
+        <a href="/privacy">Privacy</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

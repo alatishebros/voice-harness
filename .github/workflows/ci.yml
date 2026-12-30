@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-and-web:
+    name: Python Tests & Web Syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Run Python test suite
+        run: |
+          python tests/test_voiceharness.py
+          python tests/test_relay_e2ee.py
+      - name: Validate Web & Desktop UI JS syntax
+        run: |
+          node --check web/app.js
+          python -c "import re, subprocess, tempfile; html = open('desktop_ui/index.html', encoding='utf-8').read(); s = re.findall(r'<script>(.*?)</script>', html, re.S)[-1]; f = tempfile.NamedTemporaryFile('w', suffix='.js', delete=False, encoding='utf-8'); f.write(s); f.close(); subprocess.run(['node', '--check', f.name], check=True)"
+
+  mobile-typecheck:
+    name: Mobile TypeScript Check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit

@@ -1,0 +1,9 @@
+{
+  "platforms": ["ios", "android"],
+  "ios": {
+    "modules": ["VhNativeModule"]
+  },
+  "android": {
+    "modules": ["app.voiceharness.nativebridge.VhNativeModule"]
+  }
+}

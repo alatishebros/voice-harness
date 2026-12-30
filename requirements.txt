@@ -1,0 +1,4 @@
+aiohttp>=3.9.0
+google-genai>=3.8.0
+cryptography>=42.0.0
+edge-tts>=6.1.12

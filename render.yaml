@@ -1,0 +1,11 @@
+# Render one-click Blueprint for Voice Harness Blind Relay
+services:
+  - type: web
+    name: voice-harness-relay
+    runtime: docker
+    dockerfilePath: ./Dockerfile.relay
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8788"

@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="Mic by Voice Harness — talk to and control your Mac or Windows PC from your phone using voice." />
+  <link rel="canonical" href="https://mic.voiceharness.ai/" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Voice Harness" />
+  <meta property="og:title" content="Mic by Voice Harness — Voice Remote for Your Mac &amp; PC" />
+  <meta property="og:description" content="Pair with your desktop app via QR code and control your computer from your phone using natural voice." />
+  <meta property="og:url" content="https://mic.voiceharness.ai/" />
+  <meta property="og:image" content="https://voiceharness.ai/og-image.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@VoiceHarnessApp" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=27" />
+  <title>Mic by Voice Harness</title>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Ultra-Minimal Floating Top Bar -->
+    <header class="topbar">
+      <div class="brand-wrap">
+        <!-- Home Screen Mode: Clean Online/Offline Desktop Connection Pill -->
+        <div id="home-conn-pill" class="home-conn-pill is-off" title="Desktop connection status">
+          <span id="conn-dot" class="dot dot-off" aria-hidden="true"></span>
+          <span id="conn-label" class="conn-label">Offline</span>
+        </div>
+
+        <!-- Active Context Window Mode: Dynamic Connection-Colored Mic Logo + Voice Harness -->
+        <button id="btn-brand-home" class="ctx-brand-btn hidden is-off" title="Return to Home / New session" type="button">
+          <svg class="ctx-brand-mic" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <rect x="21" y="6" width="22" height="31" rx="11" fill="currentColor"/>
+            <path d="M14 29a18 18 0 0 0 36 0" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+            <line x1="32" y1="47" x2="32" y2="55" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+            <line x1="20" y1="56" x2="44" y2="56" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+          </svg>
+          <span class="ctx-brand-text">Voice Harness</span>
+        </button>
+      </div>
+
+      <!-- Top-Right Controls: New Session Pill (when active) + Roll-out Menu -->
+      <div class="topbar-right">
+        <button id="btn-new-session" class="new-session-btn hidden" title="Archive &amp; start fresh session" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>New</span>
+        </button>
+
+        <!-- Roll-out Floating Menu (Revealed on Hover or Click) -->
+        <div id="menu-roller" class="menu-roller">
+        <button id="btn-menu-toggle" class="menu-trigger" aria-label="Menu" aria-expanded="false" title="Menu">
+          <svg class="ico-menu-dots" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="9" x2="19" y2="9"/><line x1="9" y1="15" x2="19" y2="15"/></svg>
+          <svg class="ico-menu-close hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+
+        <div class="menu-tray" role="menu" aria-label="Controls">
+          <div class="menu-section-label">Controls</div>
+
+          <button id="btn-devices" class="menu-item hidden" role="menuitem" type="button">
+            <span class="menu-item-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+            </span>
+            <span class="menu-item-text">
+              <span class="menu-item-name">Switch PC</span>
+              <span class="menu-item-desc">Connect or change host PC</span>
+            </span>
+          </button>
+
+          <button id="btn-history" class="menu-item" role="menuitem" type="button">
+            <span class="menu-item-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+            </span>
+            <span class="menu-item-text">
+              <span class="menu-item-name">History</span>
+              <span class="menu-item-desc">Browse archived sessions</span>
+            </span>
+            <span id="history-count-pill" class="menu-pill hidden">0</span>
+          </button>
+
+          <button id="btn-screen" class="menu-item" role="menuitem" type="button">
+            <span class="menu-item-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </span>
+            <span class="menu-item-text">
+              <span class="menu-item-name">Live PC Screen</span>
+              <span class="menu-item-desc">Capture &amp; view your desktop</span>
+            </span>
+          </button>
+
+          <button id="btn-diff" class="menu-item" role="menuitem" type="button">
+            <span class="menu-item-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/></svg>
+            </span>
+            <span class="menu-item-text">
+              <span class="menu-item-name">Git Status</span>
+              <span class="menu-item-desc">Inspect repo changes &amp; diff</span>
+            </span>
+          </button>
+
+          <button id="btn-speak-toggle" class="menu-item active" role="menuitem" type="button">
+            <span class="menu-item-ico">
+              <svg class="ico-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              <svg class="ico-sound-off hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>
+            </span>
+            <span class="menu-item-text">
+              <span class="menu-item-name">Auto-Speak</span>
+              <span class="menu-item-desc">Read Voice replies aloud</span>
+            </span>
+            <span id="speak-pill" class="menu-pill on">ON</span>
+          </button>
+
+          <button id="btn-handsfree-toggle" class="menu-item" role="menuitem" type="button">
+            <span class="menu-item-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+            </span>
+            <span class="menu-item-text">
+              <span class="menu-item-name">Auto-Send on Silence</span>
+              <span class="menu-item-desc">Send automatically when you pause</span>
+            </span>
+            <span id="handsfree-pill" class="menu-pill">OFF</span>
+          </button>
+
+          <button id="btn-autocorrect-toggle" class="menu-item active" role="menuitem" type="button">
+            <span class="menu-item-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+            </span>
+            <span class="menu-item-text">
+              <span class="menu-item-name">Quick &amp; Deep Correct</span>
+              <span class="menu-item-desc">Quick Correct → AI Deep Correct</span>
+            </span>
+            <span id="autocorrect-pill" class="menu-pill on">ON</span>
+          </button>
+
+          <button id="btn-wake-toggle" class="menu-item" role="menuitem" type="button">
+            <span class="menu-item-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M5 3 2 6"/><path d="m19 3 3 3"/></svg>
+            </span>
+            <span class="menu-item-text">
+              <span class="menu-item-name">Auto Voice Wake Up</span>
+              <span id="wake-toggle-desc" class="menu-item-desc">Summon with "Hey Mic" / "My Mic"</span>
+            </span>
+            <span id="wake-pill" class="menu-pill">OFF</span>
+          </button>
+
+          <div class="menu-divider"></div>
+
+          <button id="btn-settings" class="menu-item" role="menuitem" type="button">
+            <span class="menu-item-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            </span>
+            <span class="menu-item-text">
+              <span class="menu-item-name">Settings</span>
+              <span class="menu-item-desc">Agent name, wake words &amp; workspace</span>
+            </span>
+          </button>
+        </div>
+      </div>
+      </div>
+    </header>
+
+    <!-- Floating Live Running / Approval Pill -->
+    <div id="action-banner" class="action-banner hidden" role="status" aria-live="polite">
+      <div class="action-banner-left">
+        <span class="banner-spinner" aria-hidden="true"></span>
+        <div id="action-banner-text" class="action-banner-text">Voice is working…</div>
+      </div>
+      <div class="action-banner-btns">
+        <button id="btn-approve" class="btn-approve hidden" type="button">Approve</button>
+        <button id="btn-deny" class="btn-deny hidden" type="button">Deny</button>
+        <button id="btn-stop" class="btn-stop" type="button">Stop</button>
+      </div>
+    </div>
+
+    <!-- Main Pure-Black Stage / Conversation Feed -->
+    <main id="feed" class="feed">
+      <div id="empty-state" class="empty-state">
+        <div class="hero-brand">
+          <div class="hero-logo" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none">
+              <rect x="21" y="6" width="22" height="31" rx="11" fill="#34d399"/>
+              <path d="M14 29a18 18 0 0 0 36 0" stroke="#10b981" stroke-width="5" stroke-linecap="round"/>
+              <line x1="32" y1="47" x2="32" y2="55" stroke="#10b981" stroke-width="5" stroke-linecap="round"/>
+              <line x1="20" y1="56" x2="44" y2="56" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="hero-brand-name">Voice Harness</div>
+        </div>
+        <h1 id="hero-title">Say something like…</h1>
+        <div id="wake-armed-chip" class="wake-armed-chip hidden">
+          <span class="wake-armed-dot"></span>
+          <span id="wake-armed-text">Listening for "Hey Mic"</span>
+        </div>
+        <div id="quick-chips" class="quick-chips" aria-live="polite">
+          <span class="suggestion-pill">“Is my BTC algo still running?”</span>
+          <span class="suggestion-pill">“Open Notepad and take a quick note”</span>
+          <span class="suggestion-pill">“Take a screenshot of my PC”</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- Live AI Assistant Voice Transcript Stage (Revealed while Speaking) -->
+    <section id="voice-stage" class="voice-stage hidden" aria-live="polite">
+      <div class="voice-stage-inner">
+        <div class="voice-stage-head">
+          <span class="voice-live-pill">
+            <span class="voice-live-dot"></span>
+            <span id="voice-stage-label">LISTENING</span>
+          </span>
+          <div class="voice-head-right">
+            <span id="voice-timer" class="voice-timer">0:00</span>
+            <button id="btn-send-voice" class="voice-send-pill hidden" type="button" title="Send now">
+              <span>Send</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            </button>
+            <button id="btn-stop-speaking" class="voice-stop-pill hidden" type="button" aria-label="Stop speaking" title="Stop speaking">
+              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
+              <span>Stop</span>
+            </button>
+            <button id="btn-respeak-reply" class="voice-icon-pill hidden" type="button" aria-label="Replay voice" title="Speak again">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            </button>
+            <button id="btn-dismiss-reply" class="voice-send-pill hidden" type="button" title="Dismiss reply">
+              <span>Done</span>
+            </button>
+          </div>
+        </div>
+        <div id="voice-cmd-hint" class="voice-cmd-hint hidden">Say <b>"Go"</b>, <b>"Send"</b>, or <b>"Cancel"</b>…</div>
+        <div id="voice-transcript" class="voice-transcript">
+          <span class="vt-placeholder">Speak naturally…</span>
+        </div>
+        <textarea id="voice-edit-box" class="voice-edit-box hidden" rows="2" placeholder="Edit your prompt and tap GO…"></textarea>
+        <div class="voice-stage-foot">
+          <div id="voice-visualizer" class="voice-visualizer" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Minimal Bottom Dock: Wake Toggle + Animated Voice Orb + Manual Typing Toggle -->
+    <footer class="dock">
+      <div id="voice-status" class="voice-status hidden" role="status" aria-live="polite"></div>
+      <button id="btn-dock-stop-speaking" class="dock-stop-speaking-pill hidden" type="button" aria-label="Stop speaking">
+        <svg viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
+        <span>Stop Speaking</span>
+      </button>
+
+      <!-- Collapsible Manual Typing Capsule (Hidden by default) -->
+      <div id="type-drawer" class="type-drawer hidden">
+        <div class="composer-capsule">
+          <textarea id="prompt-input" class="prompt-input" rows="1" placeholder="Message Mic…"></textarea>
+          <button id="btn-send" class="send-btn is-empty" aria-label="Send message" title="Send (Enter)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Primary Minimal Controls Row -->
+      <div class="dock-controls">
+        <div class="dock-side-slot dock-side-left">
+          <button id="btn-dock-wake" class="ghost-circle dock-wake-btn" aria-label="Toggle Hey Mic voice summon" title="Always-On (Hey Mic)" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/>
+            </svg>
+          </button>
+          <button id="btn-dock-screen" class="ghost-circle dock-screen-btn" aria-label="Desktop Live View" title="Desktop Live View" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="20" height="14" x="2" y="3" rx="2.2"/>
+              <line x1="8" x2="16" y1="21" y2="21"/>
+              <line x1="12" x2="12" y1="17" y2="21"/>
+            </svg>
+          </button>
+          <button id="btn-cancel-voice" class="ghost-circle hidden" aria-label="Cancel voice" title="Cancel" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <!-- Single Animated Voice Command Orb -->
+        <button id="btn-mic" class="voice-orb" aria-label="Tap to speak" title="Tap to speak">
+          <span class="orb-aura" aria-hidden="true"></span>
+          <span class="orb-ring orb-ring-1" aria-hidden="true"></span>
+          <span class="orb-ring orb-ring-2" aria-hidden="true"></span>
+          <span class="orb-core" aria-hidden="true">
+            <span class="orb-plasma"></span>
+            <svg class="ico-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" x2="12" y1="19" y2="22"/>
+            </svg>
+            <svg class="ico-go hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 19V5"/>
+              <path d="m5 12 7-7 7 7"/>
+            </svg>
+            <span class="orb-eq hidden"><i></i><i></i><i></i><i></i><i></i></span>
+          </span>
+        </button>
+
+        <!-- Right Dock: Mute AI Voice + Toggle Manual Typing -->
+        <div class="dock-side-slot dock-side-right">
+          <button id="btn-dock-mute" class="ghost-circle dock-mute-btn" aria-label="Mute or unmute AI voice" title="AI Voice ON — tap to mute" type="button">
+            <svg class="ico-dock-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            </svg>
+            <svg class="ico-dock-vol-off hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <line x1="22" x2="16" y1="9" y2="15"/>
+              <line x1="16" x2="22" y1="9" y2="15"/>
+            </svg>
+          </button>
+          <button id="btn-toggle-type" class="ghost-circle" aria-label="Toggle typing" aria-expanded="false" title="Type manually">
+            <svg class="ico-kbd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="20" height="14" x="2" y="5" rx="2.5"/>
+              <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/>
+            </svg>
+            <svg class="ico-kbd-close hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Host Settings Modal -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="settings-title">Settings</h3>
+          <div class="modal-sub">Workspace, appearance &amp; diagnostics</div>
+        </div>
+        <button id="btn-close-settings" class="icon-btn" aria-label="Close settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="field-row-2">
+        <div class="field-group">
+          <label class="field-label" for="user-name-input">What name do I call you?</label>
+          <input id="user-name-input" class="field-input" type="text" maxlength="40" placeholder="e.g. Tope, Boss" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="agent-name-input">Agent Name</label>
+          <input id="agent-name-input" class="field-input" type="text" maxlength="40" placeholder="Mic" />
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="wake-words-input">Custom Wake-Up Words <span style="opacity:.6;font-weight:400">(optional, comma-separated)</span></label>
+        <input id="wake-words-input" class="field-input" type="text" maxlength="240" placeholder="Hey Mic, My Mic, Mic" />
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="workspace-input">PC Workspace Directory</label>
+        <input id="workspace-input" class="field-input field-mono" type="text" placeholder="C:\path\to\project" />
+      </div>
+
+      <div class="meta-grid" id="host-meta"></div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">AI Voice</div>
+          <div class="setting-desc">Female or Male speaking voice</div>
+        </div>
+        <div class="segmented" role="group" aria-label="AI Voice">
+          <button id="btn-voice-female" class="seg-btn active" type="button">Female</button>
+          <button id="btn-voice-male" class="seg-btn" type="button">Male</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">Voice Tone</div>
+          <div class="setting-desc">Calm &amp; composed or bright &amp; upbeat</div>
+        </div>
+        <div class="segmented" role="group" aria-label="Voice Tone">
+          <button id="btn-tone-calm" class="seg-btn active" type="button">Calm</button>
+          <button id="btn-tone-upbeat" class="seg-btn" type="button">Upbeat</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">Preview Voice</div>
+          <div class="setting-desc">Hear a quick sample of your choice</div>
+        </div>
+        <button id="btn-preview-voice" class="btn-ghost btn-sm" type="button">Preview</button>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">Speech Teleprompt</div>
+          <div class="setting-desc">Off shows signals while speaking; AI refines every prompt before entering chat</div>
+        </div>
+        <div class="segmented" role="group" aria-label="Speech Teleprompt">
+          <button id="btn-teleprompt-clean" class="seg-btn active" type="button">Off</button>
+          <button id="btn-teleprompt-live" class="seg-btn" type="button">Live</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">Appearance</div>
+          <div class="setting-desc">Pure Obsidian Black or Clean Light</div>
+        </div>
+        <div class="segmented" role="group" aria-label="Theme">
+          <button id="btn-theme-dark" class="seg-btn active" type="button">Black</button>
+          <button id="btn-theme-light" class="seg-btn" type="button">Light</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">Auto-Return Home</div>
+          <div class="setting-desc">Archive idle chats to History</div>
+        </div>
+        <div class="segmented" id="idle-segmented" role="group" aria-label="Idle timeout">
+          <button class="seg-btn" data-idle="5" type="button">5m</button>
+          <button class="seg-btn active" data-idle="10" type="button">10m</button>
+          <button class="seg-btn" data-idle="30" type="button">30m</button>
+          <button class="seg-btn" data-idle="0" type="button">Off</button>
+        </div>
+      </div>
+
+      <div class="modal-actions modal-actions-split">
+        <div class="action-group">
+          <button id="btn-rescan" class="btn-ghost" type="button">Rescan</button>
+          <button id="btn-clear-history" class="btn-ghost btn-ghost-danger" type="button">Clear Feed</button>
+        </div>
+        <button id="btn-save-workspace" class="btn-primary" type="button">Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Archive Modal -->
+  <div id="history-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="history-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div class="history-head-left">
+          <button id="btn-history-back" class="icon-btn hidden" aria-label="Back to sessions" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <div>
+            <h3 id="history-title">History</h3>
+            <div id="history-sub" class="modal-sub">Archived Voice sessions</div>
+          </div>
+        </div>
+        <div class="modal-head-actions">
+          <button id="btn-clear-archives" class="btn-ghost btn-sm btn-ghost-danger hidden" type="button">Clear All</button>
+          <button id="btn-close-history" class="icon-btn" aria-label="Close history" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="history-list" class="history-list"></div>
+      <div id="history-detail" class="history-detail hidden"></div>
+    </div>
+  </div>
+
+  <!-- Live PC Screen Peek Modal -->
+  <div id="screen-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="screen-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="screen-title">Live PC Screen</h3>
+          <div id="screen-meta" class="modal-sub">Capturing desktop…</div>
+        </div>
+        <div class="modal-head-actions">
+          <button id="btn-download-screen" class="btn-ghost btn-sm hidden" type="button">Save</button>
+          <button id="btn-refresh-screen" class="btn-ghost btn-sm" type="button">Refresh</button>
+          <button id="btn-close-screen" class="icon-btn" aria-label="Close screen preview">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="screen-stage">
+        <img id="screen-img" class="screen-img hidden" alt="Live PC desktop screenshot" />
+        <div id="screen-loading" class="screen-loading">
+          <span class="banner-spinner"></span>
+          <span>Capturing desktop…</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Git Diff Modal -->
+  <div id="diff-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="diff-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="diff-title">Git Status</h3>
+          <div class="modal-sub">Repository status &amp; diff</div>
+        </div>
+        <div class="modal-head-actions">
+          <button id="btn-copy-diff" class="btn-ghost btn-sm" type="button">Copy</button>
+          <button id="btn-close-diff" class="icon-btn" aria-label="Close git status">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+      <pre id="diff-body" class="terminal-pre terminal-pre-lg">Loading…</pre>
+    </div>
+  </div>
+
+  <!-- Device ID + PIN Connect Modal (Relay Mode) -->
+  <div id="relay-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="relay-title">
+    <div class="modal-card modal-connect">
+      <div class="modal-head" style="align-items:flex-start">
+        <div>
+          <div style="display:flex;align-items:center;gap:9px;margin-bottom:10px">
+            <span style="width:30px;height:30px;border-radius:9px;background:rgba(52,211,153,.13);border:1px solid rgba(52,211,153,.32);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0">
+              <svg width="16" height="16" viewBox="0 0 64 64" fill="none">
+                <rect x="21" y="6" width="22" height="31" rx="11" fill="#34d399"/>
+                <path d="M14 29a18 18 0 0 0 36 0" stroke="#10b981" stroke-width="5" stroke-linecap="round"/>
+                <line x1="32" y1="47" x2="32" y2="55" stroke="#10b981" stroke-width="5" stroke-linecap="round"/>
+                <line x1="20" y1="56" x2="44" y2="56" stroke="#34d399" stroke-width="5" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <div>
+              <div style="font-size:14.5px;font-weight:700;color:#fff;line-height:1.1">Voice Harness</div>
+              <div style="font-size:9.5px;font-weight:700;letter-spacing:.12em;color:#34d399">END-TO-END ENCRYPTED</div>
+            </div>
+          </div>
+          <h3 id="relay-title">Connect to a PC</h3>
+          <div class="modal-sub">Scan the QR code in Voice Harness Desktop</div>
+        </div>
+        <button id="btn-close-relay" class="icon-btn hidden" aria-label="Close connect dialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="qr-scan-row">
+        <button id="btn-scan-qr-cam" class="btn-primary btn-full qr-scan-btn" type="button" style="display:flex;align-items:center;justify-content:center;gap:8px">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3"/></svg>
+          <span>Scan PC QR with Camera</span>
+        </button>
+      </div>
+
+      <div id="relay-error" class="error-banner hidden"></div>
+
+      <div style="border:1px solid var(--border);border-radius:14px;padding:12px 14px;background:rgba(255,255,255,.02);margin-bottom:12px">
+        <button id="btn-toggle-manual-pair" type="button" style="width:100%;background:none;border:none;color:var(--text-soft, #d4d4d8);font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:space-between;cursor:pointer;padding:0;font-family:inherit">
+          <span>Or enter Device ID &amp; PIN</span>
+          <span id="manual-pair-chevron" style="color:var(--muted)">▾</span>
+        </button>
+        <div id="manual-pair-panel" class="hidden" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+          <div class="field-group">
+            <div class="field-label-row">
+              <label class="field-label" for="device-id-input">Device ID</label>
+              <span id="device-lookup-badge" class="lookup-badge hidden"></span>
+            </div>
+            <input id="device-id-input" class="field-input device-id-input" type="text" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="482-917-304" />
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="device-pin-input">Pairing PIN</label>
+            <div class="input-with-btn">
+              <input id="device-pin-input" class="field-input pin-input" type="password" autocomplete="off" maxlength="24" placeholder="Pairing PIN" />
+              <button id="btn-toggle-pin" class="input-eye-btn" type="button" aria-label="Show or hide PIN" title="Show PIN">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="modal-actions" style="margin-top:10px">
+            <button id="btn-relay-connect" class="btn-ghost btn-full" type="button">Connect Encrypted</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="saved-devices-wrap" class="saved-wrap hidden">
+        <div class="field-label-row" style="margin-bottom:8px">
+          <span class="field-label">Saved PCs</span>
+          <span class="field-hint">Tap to connect</span>
+        </div>
+        <div id="saved-devices-list" class="saved-list"></div>
+      </div>
+
+      <div style="text-align:center;padding-top:4px">
+        <button id="btn-toggle-setup-guide" type="button" style="background:none;border:none;color:var(--muted);font-size:12px;cursor:pointer;font-family:inherit">Don&apos;t have the computer app yet? <span style="color:#34d399;font-weight:600">Get it at voiceharness.ai →</span></button>
+        <div id="setup-guide-panel" class="hidden" style="margin-top:10px;text-align:left;border:1px solid rgba(52,211,153,.24);border-radius:12px;padding:12px 13px;background:rgba(52,211,153,.05);font-size:12px;color:#d4d4d8;line-height:1.5">
+          <div style="margin-bottom:6px"><strong style="color:#34d399">1.</strong> Open <strong style="color:#fff">voiceharness.ai</strong> on your Windows PC or Mac and install Voice Harness Desktop.</div>
+          <div style="margin-bottom:6px"><strong style="color:#34d399">2.</strong> Start with 5 free trial prompts, sign up free for 10/day, or add your own AI API key.</div>
+          <div style="margin-bottom:8px"><strong style="color:#34d399">3.</strong> Tap <strong style="color:#fff">Scan PC QR with Camera</strong> above to pair with end-to-end encryption.</div>
+          <a href="https://voiceharness.ai/download" target="_blank" rel="noopener" style="display:block;text-align:center;padding:8px 12px;border-radius:9px;background:rgba(52,211,153,.14);border:1px solid rgba(52,211,153,.32);color:#34d399;font-weight:600;text-decoration:none">Open voiceharness.ai →</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth / Pairing Modal (Direct Mode) -->
+  <div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="auth-title">Pair with PC</h3>
+          <div class="modal-sub">Scan /pair QR or enter token</div>
+        </div>
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="token-input">Pairing Token</label>
+        <input id="token-input" class="field-input field-mono" type="password" placeholder="Paste pairing token" />
+      </div>
+      <div class="modal-actions">
+        <button id="btn-save-token" class="btn-primary btn-full" type="button">Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Unobstructed QR Camera Viewfinder (Above All Menus & Modals) -->
+  <div id="qr-cam-wrap" class="qr-cam-overlay hidden" role="dialog" aria-modal="true" aria-label="Scan PC QR Code">
+    <video id="qr-cam-video" class="qr-cam-video" playsinline muted autoplay></video>
+    <div class="qr-cam-chrome">
+      <div class="qr-cam-top">
+        <span class="qr-cam-title">Scan PC QR Code</span>
+        <button id="btn-stop-qr-cam" class="qr-cam-close" type="button" aria-label="Close camera">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+          <span>Close</span>
+        </button>
+      </div>
+      <div class="qr-reticle" aria-hidden="true">
+        <i class="c-tl"></i><i class="c-tr"></i><i class="c-bl"></i><i class="c-br"></i>
+      </div>
+      <div class="qr-cam-bottom">
+        <div id="qr-cam-status" class="qr-cam-status">Point your camera at the QR code on your PC…</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=42"></script>
+</body>
+</html>

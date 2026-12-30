@@ -1,0 +1,6 @@
+{
+  "name": "vh-native",
+  "version": "1.0.4",
+  "description": "Voice Harness native PBKDF2, Android background wake service & Quick Settings tile, and iOS Siri AppIntents",
+  "main": "index.ts"
+}
