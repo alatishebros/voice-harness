@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://voiceharness.ai"><img src="https://img.shields.io/badge/Website-voiceharness.ai-34d399?style=flat-square" alt="Website" /></a>
+  <a href="https://apps.apple.com/us/app/mic-by-voice-harness/id6852543895"><img src="https://img.shields.io/badge/App%20Store-iOS%20Live-000000?style=flat-square&logo=apple" alt="Download on the App Store" /></a>
   <a href="https://voiceharness.ai/download"><img src="https://img.shields.io/badge/Download-Mac%20%C2%B7%20Windows%20%C2%B7%20Mobile-10b981?style=flat-square" alt="Download" /></a>
   <a href="https://x.com/VoiceHarnessApp"><img src="https://img.shields.io/badge/X-@VoiceHarnessApp-111111?style=flat-square" alt="X" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square" alt="License: AGPL-3.0" /></a>
