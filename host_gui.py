@@ -96,7 +96,7 @@ if os.name == "nt":
 else:
     winreg = None  # type: ignore
 
-APP_VERSION = "1.1.5"
+APP_VERSION = "1.1.6"
 WINDOW_TITLE = "Voice Harness Desktop App"
 UPDATE_MANIFEST_URL = "https://voiceharness.ai/api/host-version"
 APP_DIR = DATA_DIR
@@ -1284,9 +1284,13 @@ class VoiceHarnessDesktopApp:
                 )
                 agent.app_version = APP_VERSION
                 agent.on_turn_event = _guarded_turn
-                agent.on_settings_change = lambda data: (
-                    self._push({"type": "settings_synced", **data}) if my_gen == self._agent_gen else None
-                )
+                def _guarded_settings(data: Dict[str, Any]) -> None:
+                    if my_gen != self._agent_gen:
+                        return
+                    if data.get("workspace"):
+                        self.workspace = str(data["workspace"])
+                    self._push({"type": "settings_synced", **data})
+                agent.on_settings_change = _guarded_settings
                 with self._agent_lock:
                     if my_gen != self._agent_gen or self._quitting:
                         agent.stop()

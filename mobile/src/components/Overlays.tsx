@@ -232,12 +232,30 @@ export function HistoryModal({
   );
 }
 
-/* ==================== 1-TAP WORKSPACE QUICK MODAL ==================== */
+/* ==================== 1-TAP VISUAL PC WORKSPACE BROWSER (OPTION A) ==================== */
+interface DirEntry {
+  name: string;
+  path: string;
+}
+interface RootEntry {
+  label: string;
+  path: string;
+}
+interface ListDirsResponse {
+  ok?: boolean;
+  path?: string;
+  parent?: string;
+  dirs?: DirEntry[];
+  roots?: RootEntry[];
+  recent?: string[];
+  error?: string;
+}
 interface WorkspaceQuickProps {
   visible: boolean;
   workspace: string;
   onClose: () => void;
   onApply: (nextWorkspace: string) => void;
+  onListDirs?: (path: string) => Promise<ListDirsResponse>;
 }
 
 export function WorkspaceQuickModal({
@@ -245,48 +263,168 @@ export function WorkspaceQuickModal({
   workspace,
   onClose,
   onApply,
+  onListDirs,
 }: WorkspaceQuickProps) {
   const [val, setVal] = useState(workspace);
+  const [loading, setLoading] = useState(false);
+  const [errMsg, setErrMsg] = useState("");
+  const [parentPath, setParentPath] = useState("");
+  const [dirs, setDirs] = useState<DirEntry[]>([]);
+  const [roots, setRoots] = useState<RootEntry[]>([]);
+  const [recents, setRecents] = useState<string[]>([]);
+
+  const browse = async (targetPath: string) => {
+    if (!onListDirs) return;
+    setLoading(true);
+    setErrMsg("");
+    try {
+      const res = await onListDirs(targetPath);
+      if (res && res.ok) {
+        if (res.path) setVal(res.path);
+        setParentPath(res.parent || "");
+        setDirs(Array.isArray(res.dirs) ? res.dirs : []);
+        setRoots(Array.isArray(res.roots) ? res.roots : []);
+        setRecents(Array.isArray(res.recent) ? res.recent : []);
+      } else {
+        setErrMsg(res?.error || "Could not browse folders — type a path above.");
+      }
+    } catch (e: any) {
+      setErrMsg(e?.message || "PC offline or older host — type a path above.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    if (visible) setVal(workspace);
+    if (visible) {
+      setVal(workspace);
+      setErrMsg("");
+      if (onListDirs) browse(workspace);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspace, visible]);
+
+  const quickChips: RootEntry[] = useMemo(() => {
+    const out = [...roots];
+    for (const rp of recents) {
+      const base = rp.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() || rp;
+      if (!out.some((x) => x.path === rp)) out.push({ label: `★ ${base}`, path: rp });
+    }
+    return out;
+  }, [roots, recents]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.quickBackdrop}>
-        <View style={styles.quickCard}>
+        <View style={[styles.quickCard, { maxHeight: "82%" }]}>
           <View style={styles.quickHead}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Ionicons name="folder-open-outline" size={18} color={COLORS.accent} />
+              <Ionicons name="folder" size={19} color="#d97706" />
               <Text style={styles.title}>PC Workspace</Text>
             </View>
             <Pressable style={styles.iconBtn} onPress={onClose}>
               <Ionicons name="close" size={18} color={COLORS.textSecondary} />
             </Pressable>
           </View>
-          <Text style={styles.mutedLine}>
-            Choose which folder on your computer Voice Harness works in.
-          </Text>
-          <TextInput
-            style={[styles.input, { fontFamily: "monospace", fontSize: 13 }]}
-            value={val}
-            onChangeText={setVal}
-            placeholder="C:\Users\You\Projects\MyApp"
-            placeholderTextColor={COLORS.muted}
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoFocus
-            returnKeyType="done"
-            onSubmitEditing={() => {
-              if (val.trim()) {
-                haptics.success();
-                onApply(val.trim());
-                onClose();
-              }
-            }}
-          />
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
+
+          {quickChips.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginBottom: 10, maxHeight: 34 }}
+              contentContainerStyle={{ gap: 6, alignItems: "center" }}
+            >
+              {quickChips.map((r) => (
+                <Pressable
+                  key={r.path}
+                  style={styles.langChip}
+                  onPress={() => {
+                    haptics.selection();
+                    browse(r.path);
+                  }}
+                >
+                  <Text style={styles.langChipText}>{r.label}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
+
+          <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
+            <TextInput
+              style={[styles.input, { flex: 1, fontFamily: "monospace", fontSize: 12.5, marginBottom: 0 }]}
+              value={val}
+              onChangeText={setVal}
+              placeholder="C:\Users\You\Projects\MyApp"
+              placeholderTextColor={COLORS.muted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="go"
+              onSubmitEditing={() => browse(val.trim())}
+            />
+            {!!onListDirs && (
+              <Pressable
+                style={[styles.ghostPillBtn, { justifyContent: "center" }]}
+                onPress={() => browse(val.trim())}
+              >
+                <Text style={styles.ghostPillText}>Open</Text>
+              </Pressable>
+            )}
+          </View>
+
+          {!!onListDirs && (
+            <ScrollView style={{ maxHeight: 250, marginBottom: 12 }} keyboardShouldPersistTaps="handled">
+              {loading ? (
+                <Text style={[styles.mutedLine, { textAlign: "center", paddingVertical: 18 }]}>
+                  Loading PC folders…
+                </Text>
+              ) : errMsg ? (
+                <Text style={[styles.mutedLine, { textAlign: "center", paddingVertical: 14 }]}>
+                  {errMsg}
+                </Text>
+              ) : (
+                <>
+                  {!!parentPath && (
+                    <Pressable
+                      style={styles.folderRow}
+                      onPress={() => {
+                        haptics.selection();
+                        browse(parentPath);
+                      }}
+                    >
+                      <Ionicons name="arrow-up-circle-outline" size={17} color="#d97706" />
+                      <Text style={styles.folderRowText} numberOfLines={1}>
+                        .. (Parent folder)
+                      </Text>
+                    </Pressable>
+                  )}
+                  {dirs.length === 0 ? (
+                    <Text style={[styles.mutedLine, { textAlign: "center", paddingVertical: 14 }]}>
+                      No subfolders here — tap Use This Folder below.
+                    </Text>
+                  ) : (
+                    dirs.map((d) => (
+                      <Pressable
+                        key={d.path}
+                        style={styles.folderRow}
+                        onPress={() => {
+                          haptics.selection();
+                          browse(d.path);
+                        }}
+                      >
+                        <Ionicons name="folder" size={16} color="#d97706" />
+                        <Text style={styles.folderRowText} numberOfLines={1}>
+                          {d.name}
+                        </Text>
+                        <Ionicons name="chevron-forward" size={14} color={COLORS.muted} />
+                      </Pressable>
+                    ))
+                  )}
+                </>
+              )}
+            </ScrollView>
+          )}
+
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <Pressable style={styles.ghostPillBtn} onPress={onClose}>
               <Text style={styles.ghostPillText}>Cancel</Text>
             </Pressable>
@@ -299,7 +437,7 @@ export function WorkspaceQuickModal({
                 onClose();
               }}
             >
-              <Text style={styles.applyBtnText}>Switch Folder</Text>
+              <Text style={styles.applyBtnText}>Use This Folder</Text>
             </Pressable>
           </View>
         </View>
@@ -1423,6 +1561,23 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     marginBottom: 10,
+  },
+  folderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 6,
+  },
+  folderRowText: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 13.5,
   },
   dangerBtn: {
     marginTop: 10,

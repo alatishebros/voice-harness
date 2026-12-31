@@ -46,6 +46,7 @@ interface Props {
   onPeekScreen: () => void;
   onToggleTyping: () => void;
   onToggleMute: () => void;
+  onOpenWorkspace?: () => void;
   onRespeak?: () => void;
   onDismissReply?: () => void;
 }
@@ -93,6 +94,7 @@ export function VoiceOrb({
   onPeekScreen,
   onToggleTyping,
   onToggleMute,
+  onOpenWorkspace,
   onRespeak,
   onDismissReply,
 }: Props) {
@@ -619,6 +621,15 @@ export function VoiceOrb({
         </View>
 
         <View style={styles.sideSlotRight}>
+          {!!onOpenWorkspace && (
+            <Pressable
+              style={[styles.sideBtn, styles.sideBtnFolder]}
+              onPress={onOpenWorkspace}
+              accessibilityLabel="Browse PC workspace folder"
+            >
+              <Ionicons name="folder" size={18} color="#d97706" />
+            </Pressable>
+          )}
           <Pressable
             style={[styles.sideBtn, muted && styles.sideBtnMuted]}
             onPress={onToggleMute}
@@ -795,34 +806,37 @@ const styles = StyleSheet.create({
   },
   dockRow: {
     width: "100%",
-    maxWidth: 360,
+    maxWidth: 388,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
   sideSlotLeft: {
-    width: 98,
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-start",
-    gap: 8,
+    gap: 6,
   },
   sideSlotRight: {
-    width: 98,
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-end",
-    gap: 8,
+    gap: 6,
   },
   sideBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: COLORS.surface2,
     borderWidth: 1,
     borderColor: COLORS.border,
     alignItems: "center",
     justifyContent: "center",
+  },
+  sideBtnFolder: {
+    borderColor: "rgba(217, 119, 6, 0.36)",
   },
   sideBtnMuted: {
     backgroundColor: COLORS.dangerDim,

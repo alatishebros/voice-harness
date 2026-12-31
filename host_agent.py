@@ -311,8 +311,72 @@ class HostAgent:
                         safe_mode=bool(self.cfg.get("safe_mode", False)),
                         device_id=self.device_id,
                         host_secret_hash=self.host_secret_hash,
+                        voice_lang=self.voice.voice_lang,
                     )
             await self._send({"type": "state_update", "state": self.state_payload(), "_client_id": None if kind == "rescan" else cid})
+            return
+
+        if kind == "list_dirs":
+            req_path = str(data.get("path") or "").strip()
+            async def _do_list_dirs():
+                def _scan():
+                    try:
+                        base = os.path.abspath(os.path.expanduser(req_path)) if req_path else os.path.abspath(self.workspace)
+                        if not os.path.isdir(base):
+                            base = os.path.abspath(self.workspace)
+                        if not os.path.isdir(base):
+                            base = str(Path.home())
+                        parent = str(Path(base).parent)
+                        if parent == base:
+                            parent = ""
+                        dirs = []
+                        try:
+                            with os.scandir(base) as it:
+                                for entry in it:
+                                    try:
+                                        if not entry.is_dir(follow_symlinks=False):
+                                            continue
+                                        nm = entry.name
+                                        if nm.startswith(".") or nm.startswith("$"):
+                                            continue
+                                        dirs.append({"name": nm, "path": entry.path})
+                                    except OSError:
+                                        continue
+                        except PermissionError:
+                            return {"ok": False, "error": f"Permission denied: {base}", "path": base, "parent": parent, "dirs": [], "roots": [], "recent": []}
+                        dirs.sort(key=lambda x: x["name"].lower())
+                        home = Path.home()
+                        roots = []
+                        for lbl, p in [
+                            ("Home", home),
+                            ("Desktop", home / "Desktop"),
+                            ("Documents", home / "Documents"),
+                            ("Downloads", home / "Downloads"),
+                        ]:
+                            if p.is_dir():
+                                roots.append({"label": lbl, "path": str(p)})
+                        if sys.platform == "win32":
+                            for drv in ("C:\\", "D:\\", "E:\\"):
+                                if os.path.isdir(drv):
+                                    roots.append({"label": drv.rstrip("\\"), "path": drv})
+                        recents = [
+                            str(p) for p in (self.cfg.get("recent_workspaces") or [])
+                            if isinstance(p, str) and os.path.isdir(p)
+                        ][:6]
+                        return {
+                            "ok": True,
+                            "path": base,
+                            "parent": parent,
+                            "dirs": dirs[:120],
+                            "roots": roots,
+                            "recent": recents,
+                            "workspace": self.workspace,
+                        }
+                    except Exception as e:
+                        return {"ok": False, "error": str(e), "dirs": [], "roots": [], "recent": []}
+                res = await asyncio.to_thread(_scan)
+                await self._send({"type": "list_dirs_result", "req_id": req_id, **res, "_client_id": cid})
+            asyncio.create_task(_do_list_dirs())
             return
 
         if kind == "select":
@@ -328,6 +392,15 @@ class HostAgent:
                     await self._send({"type": "error", "error": f"Folder not found: {w}", "_client_id": cid})
                     return
                 self.workspace = os.path.abspath(w)
+                self.cfg["workspace"] = self.workspace
+                rec = [p for p in (self.cfg.get("recent_workspaces") or []) if isinstance(p, str) and p != self.workspace]
+                self.cfg["recent_workspaces"] = [self.workspace] + rec[:5]
+                save_config(self.cfg)
+                if self.on_settings_change:
+                    try:
+                        self.on_settings_change({"workspace": self.workspace})
+                    except Exception:
+                        pass
             if hid is not None and str(hid).strip():
                 h_s = str(hid).strip()
                 if h_s not in self.harnesses:
@@ -343,6 +416,7 @@ class HostAgent:
                 safe_mode=bool(self.cfg.get("safe_mode", False)),
                 device_id=self.device_id,
                 host_secret_hash=self.host_secret_hash,
+                voice_lang=self.voice.voice_lang,
             )
             await self._send({"type": "state_update", "state": self.state_payload()})
             return

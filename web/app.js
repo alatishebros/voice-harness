@@ -22,7 +22,10 @@
   let voiceGender = localStorage.getItem("vh_voice_gender") === "male" ? "male" : "female";
   let voiceTone = localStorage.getItem("vh_voice_tone") === "upbeat" ? "upbeat" : "calm";
   let voiceLang = localStorage.getItem("vh_voice_lang") || "en-US";
+  let srForceEn = false;
   let historySearchQuery = "";
+  const safeWakeLang = (l) => (!l || l === "en-NG" || l === "yo-NG" || String(l).startsWith("en")) ? "en-US" : l;
+  const safeSrLang = (l) => (srForceEn || !l || l === "en-NG" || l === "yo-NG") ? "en-US" : l;
   // No-teleprompt Signals & Pretexts view by default; toggleable to Delayed Deep-Correct Teleprompt in Settings
   let showTeleprompt = localStorage.getItem("vh_teleprompt") === "live";
   let processingModeActive = false;
@@ -131,6 +134,7 @@
     try {
       if (ttsAudioEl && !ttsAudioEl.paused) {
         ttsAudioEl.pause();
+        ttsAudioEl.currentTime = 0;
       }
     } catch (_) {}
   }
@@ -1625,7 +1629,12 @@
     const clip = list[idx];
     if (!clip || !clip.audio_b64) return false;
 
+    let doneFired = false;
+    let safetyTimer = null;
     const onDone = () => {
+      if (doneFired) return;
+      doneFired = true;
+      if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
       activeAudio = null;
       activeAudioSource = null;
       if (typeof opts.onDone === "function") opts.onDone();
@@ -1635,6 +1644,10 @@
     try {
       const ctx = getSharedAudioCtx();
       if (ctx) {
+        if (ctx.state === "suspended") {
+          await ctx.resume().catch(() => {});
+        }
+        if (myGen !== audioPlaybackGen) return false;
         const rawBytes = b64ToBytes(clip.audio_b64);
         const audioBuf = await ctx.decodeAudioData(rawBytes.buffer.slice(0));
         if (myGen !== audioPlaybackGen) return false;
@@ -1644,6 +1657,7 @@
         src.onended = onDone;
         activeAudioSource = src;
         activeAudio = { pause: () => { try { src.stop(); } catch (_) {} }, currentTime: 0 };
+        safetyTimer = setTimeout(onDone, Math.max(4500, Math.ceil((audioBuf.duration || 3) * 1000) + 1500));
         src.start(0);
         return true;
       }
@@ -1653,9 +1667,11 @@
       ttsAudioEl.onended = onDone;
       ttsAudioEl.onerror = onDone;
       activeAudio = ttsAudioEl;
+      safetyTimer = setTimeout(onDone, 6500);
       await ttsAudioEl.play();
       return true;
     } catch (_) {
+      if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
       activeAudio = null;
       activeAudioSource = null;
       return false;
@@ -1886,7 +1902,7 @@
     if (!SR) return;
     try {
       const rec = new SR();
-      rec.lang = voiceLang === "yo-NG" ? "en-NG" : (voiceLang || "en-US");
+      rec.lang = safeWakeLang(voiceLang);
       // On iOS Safari, continuous=true causes silent zombie recognition after 1 utterance; non-continuous auto-restarts cleanly
       rec.continuous = !IS_IOS;
       rec.interimResults = true;
@@ -1896,9 +1912,7 @@
     } catch (_) {
       wakeRec = null;
       wakeRetryCount = Math.min(wakeRetryCount + 1, 5);
-      if (wakeRetryCount <= 4) {
-        scheduleWakeRestart(600 + wakeRetryCount * 400);
-      }
+      scheduleWakeRestart(500 + wakeRetryCount * 300);
     }
   }
 
@@ -2347,6 +2361,7 @@
     clearProcessingPretext(false);
     clearVoiceSignal();
     replyModeActive = false;
+    document.querySelectorAll(".turn-card.in-teleprompter").forEach((c) => c.classList.remove("in-teleprompter"));
     lastTranscriptKey = "";
     activeListenPlaceholder = placeholder || LISTEN_PLACEHOLDERS[Math.floor(Math.random() * LISTEN_PLACEHOLDERS.length)];
     activeHearingPretext = HEARING_PRETEXTS[Math.floor(Math.random() * HEARING_PRETEXTS.length)];
@@ -2389,6 +2404,9 @@
     clearLiveRefineTimer();
     if (!opts.keepCancelFlash) clearVoiceSignal();
     voiceHoldMode = false;
+    if (!replyModeActive) {
+      document.querySelectorAll(".turn-card.in-teleprompter").forEach((c) => c.classList.remove("in-teleprompter"));
+    }
     if (!opts.keepCancelFlash) clearLedClasses();
     voiceEditBox?.classList.add("hidden");
     voiceTranscript.classList.remove("hidden");
@@ -2845,13 +2863,8 @@
       const prefix = st.device_name ? `${st.device_name} · ` : "";
       workspaceSub.textContent = prefix + shortPath(st.workspace);
     }
-    const wsQuickLabel = $("ws-quick-label");
-    if (wsQuickLabel) {
-      const wsBase = String(st.workspace || "").replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() || "Folder";
-      wsQuickLabel.textContent = wsBase;
-      const wsQuickBtn = $("btn-workspace-quick");
-      if (wsQuickBtn && st.workspace) wsQuickBtn.title = `PC Workspace: ${st.workspace}`;
-    }
+    const wsQuickBtn = $("btn-workspace-quick");
+    if (wsQuickBtn && st.workspace) wsQuickBtn.title = `PC Workspace: ${st.workspace}`;
     if (st.agent_name) {
       const cleanedName = String(st.agent_name).trim();
       userProfile.agent_name = !cleanedName || cleanedName.toLowerCase() === "big mic" ? "Mic" : cleanedName;
@@ -4394,7 +4407,7 @@
     if (!SR) return;
     try {
       previewRec = new SR();
-      previewRec.lang = voiceLang === "yo-NG" ? "en-NG" : (voiceLang || "en-US");
+      previewRec.lang = safeSrLang(voiceLang);
       previewRec.continuous = true;
       previewRec.interimResults = true;
       let finalBuf = "";
@@ -5028,9 +5041,8 @@
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    // Direct MediaRecorder fallback if browser lacks Web Speech API OR user chose Yoruba (yo-NG),
-    // which browser SpeechRecognition does not support natively (routed to Gemini AI transcription).
-    if (!SR || voiceLang === "yo-NG") {
+    // Direct MediaRecorder fallback ONLY if browser lacks Web Speech API completely
+    if (!SR) {
       setRecordingUi(true);
       syncWakeLock();
       openVoiceStage(stageLabel, stagePlaceholder);
@@ -5130,6 +5142,16 @@
         if (e.error === "no-speech" || e.error === "aborted") {
           return;
         }
+        if (!srReceivedResultInTurn && e.error === "language-not-supported" && !srForceEn) {
+          srForceEn = true;
+          safeStopRec(rec);
+          speechRec = null;
+          srStartDelayTimer = setTimeout(() => {
+            srStartDelayTimer = null;
+            if (recording && !voiceCancelled && !voiceSubmitted && !speechRec) startRecognitionInstance();
+          }, 220);
+          return;
+        }
         if (!srReceivedResultInTurn && (e.error === "audio-capture" || e.error === "service-not-allowed" || e.error === "network" || e.error === "language-not-supported")) {
           if (fallbackToDirectRecorder()) return;
         }
@@ -5200,7 +5222,7 @@
       if (!recording || voiceCancelled || voiceSubmitted) return;
       releaseAudioOutputForMic();
       const rec = new SR();
-      rec.lang = voiceLang || "en-US";
+      rec.lang = safeSrLang(voiceLang);
       rec.continuous = true;
       rec.interimResults = true;
       lastSrResultLen = 0;
@@ -5618,8 +5640,111 @@
     if (focusWorkspace) setTimeout(() => $("workspace-input")?.focus(), 60);
   }
   $("btn-settings").onclick = () => openSettingsModal(false);
-  if ($("btn-workspace-quick")) $("btn-workspace-quick").onclick = () => openSettingsModal(true);
-  if (workspaceSub) workspaceSub.onclick = () => openSettingsModal(true);
+
+  // Visual PC Workspace Folder Browser (Option A)
+  let folderBrowsePath = "";
+  async function loadFolderBrowser(targetPath = "") {
+    const listEl = $("folder-list");
+    const rootsEl = $("folder-roots");
+    const pathInp = $("folder-path-input");
+    if (!listEl) return;
+    listEl.innerHTML = '<div class="folder-empty">Loading PC folders…</div>';
+    try {
+      let data;
+      if (mode === "relay") {
+        data = await wsRpc({ type: "list_dirs", path: targetPath || "" }, 12000);
+      } else {
+        const res = await api("/api/list-dirs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: targetPath || "" }),
+        });
+        data = await res.json();
+      }
+      if (!data || !data.ok) {
+        listEl.innerHTML = `<div class="folder-empty">${escapeHtml(data?.error || "Could not list folders — enter path above or update Desktop Host.")}</div>`;
+        return;
+      }
+      folderBrowsePath = data.path || targetPath || state?.workspace || "";
+      if (pathInp) pathInp.value = folderBrowsePath;
+      if (rootsEl) {
+        rootsEl.innerHTML = "";
+        const quickItems = [...(data.roots || [])];
+        (data.recent || []).forEach((rp) => {
+          const base = String(rp).replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() || rp;
+          if (!quickItems.some((x) => x.path === rp)) quickItems.push({ label: `★ ${base}`, path: rp });
+        });
+        quickItems.forEach((rt) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "folder-root-chip";
+          b.textContent = rt.label;
+          b.onclick = () => loadFolderBrowser(rt.path);
+          rootsEl.appendChild(b);
+        });
+      }
+      listEl.innerHTML = "";
+      const folderSvg = '<svg viewBox="0 0 24 24" fill="#d97706" stroke="#92400e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+      if (data.parent) {
+        const up = document.createElement("button");
+        up.type = "button";
+        up.className = "folder-row";
+        up.innerHTML = `${folderSvg}<span class="folder-row-name">.. (Parent folder)</span>`;
+        up.onclick = () => loadFolderBrowser(data.parent);
+        listEl.appendChild(up);
+      }
+      const dirs = data.dirs || [];
+      if (!dirs.length) {
+        const emp = document.createElement("div");
+        emp.className = "folder-empty";
+        emp.textContent = "No subfolders here — tap Use This Folder below.";
+        listEl.appendChild(emp);
+      } else {
+        dirs.forEach((d) => {
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "folder-row";
+          row.innerHTML = `${folderSvg}<span class="folder-row-name">${escapeHtml(d.name)}</span>`;
+          row.onclick = () => loadFolderBrowser(d.path);
+          listEl.appendChild(row);
+        });
+      }
+    } catch (e) {
+      listEl.innerHTML = `<div class="folder-empty">${escapeHtml(e?.message || "PC offline or older host — type folder path above.")}</div>`;
+    }
+  }
+  function openFolderModal() {
+    setMenuOpen(false);
+    stopWakeListener();
+    folderBrowsePath = state?.workspace || "";
+    const pathInp = $("folder-path-input");
+    if (pathInp) pathInp.value = folderBrowsePath;
+    $("folder-modal")?.classList.remove("hidden");
+    loadFolderBrowser(folderBrowsePath);
+  }
+  async function applyFolderSelection() {
+    const chosen = ($("folder-path-input")?.value || folderBrowsePath || "").trim();
+    if (!chosen) return;
+    if (mode === "relay") {
+      await relaySend({ type: "select", workspace: chosen });
+    } else {
+      await api("/api/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workspace: chosen }),
+      });
+    }
+    $("folder-modal")?.classList.add("hidden");
+    syncWakeListener();
+    const base = chosen.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() || chosen;
+    showVoiceStatus(`Workspace: ${base}`, 1800);
+  }
+  if ($("btn-workspace-quick")) $("btn-workspace-quick").onclick = openFolderModal;
+  if ($("btn-close-folder")) $("btn-close-folder").onclick = () => { $("folder-modal")?.classList.add("hidden"); syncWakeListener(); };
+  if ($("btn-folder-go")) $("btn-folder-go").onclick = () => loadFolderBrowser($("folder-path-input")?.value || "");
+  if ($("btn-folder-use")) $("btn-folder-use").onclick = applyFolderSelection;
+  if ($("folder-path-input")) $("folder-path-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); loadFolderBrowser(e.target.value); } });
+  if (workspaceSub) workspaceSub.onclick = openFolderModal;
   $("btn-close-settings").onclick = () => {
     $("settings-modal").classList.add("hidden");
     syncWakeListener();
@@ -5628,6 +5753,7 @@
   async function setWebVoicePrefs(nextGender, nextTone, nextLang = voiceLang) {
     voiceGender = nextGender === "male" ? "male" : "female";
     voiceTone = nextTone === "upbeat" ? "upbeat" : "calm";
+    srForceEn = false;
     voiceLang = String(nextLang || "en-US").trim() || "en-US";
     localStorage.setItem("vh_voice_gender", voiceGender);
     localStorage.setItem("vh_voice_tone", voiceTone);

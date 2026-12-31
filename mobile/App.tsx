@@ -474,9 +474,12 @@ function VoiceHarnessScreen() {
       setWakeArmed(true);
       const { matchers } = getWakeMatchers(settingsRef.current.agentName, settingsRef.current.wakeWords);
       const wakeLang =
-        (settingsRef.current.voiceLang || "en-US") === "yo-NG"
-          ? "en-NG"
-          : settingsRef.current.voiceLang || "en-US";
+        !settingsRef.current.voiceLang ||
+        settingsRef.current.voiceLang === "yo-NG" ||
+        settingsRef.current.voiceLang === "en-NG" ||
+        settingsRef.current.voiceLang.startsWith("en")
+          ? "en-US"
+          : settingsRef.current.voiceLang;
 
       if (Platform.OS === "ios") {
         // Keep proven working iOS continuous wake path untouched!
@@ -994,8 +997,9 @@ function VoiceHarnessScreen() {
       finalBufRef.current = opts?.seedText ? quickLocalCorrect(opts.seedText) : "";
       interimBufRef.current = "";
 
-      const activeLang = settingsRef.current.voiceLang || "en-US";
-      if (isNativeSrSupported() && activeLang !== "yo-NG") {
+      const rawLang = settingsRef.current.voiceLang || "en-US";
+      const activeLang = rawLang === "en-NG" || rawLang === "yo-NG" ? "en-US" : rawLang;
+      if (isNativeSrSupported() && !(rawLang === "yo-NG" && hostState?.gemini_ready)) {
         usingFallbackAudioRef.current = false;
         const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
         if (!perm.granted) {
@@ -2508,19 +2512,6 @@ function VoiceHarnessScreen() {
         )}
 
         <View style={styles.topRight}>
-          <Pressable
-            style={styles.wsTopPill}
-            onPress={() => {
-              haptics.tap();
-              setWorkspaceOpen(true);
-            }}
-            accessibilityLabel="Switch PC workspace folder"
-          >
-            <Ionicons name="folder-outline" size={14} color={COLORS.accent} />
-            <Text style={styles.wsTopText} numberOfLines={1}>
-              {((hostState?.workspace || "").replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop()) || "Folder"}
-            </Text>
-          </Pressable>
           {turns.length > 0 && !busy && (
             <Pressable
               style={styles.newPill}
@@ -2840,6 +2831,10 @@ function VoiceHarnessScreen() {
             updateSettingsPersist({ ...settings, autoSpeak: nextAuto });
             flashToast(nextAuto ? "AI voice unmuted" : "AI voice muted (text only)", 2000);
           }}
+          onOpenWorkspace={() => {
+            haptics.tap();
+            setWorkspaceOpen(true);
+          }}
           onRespeak={() => {
             if (!stageMessage) return;
             haptics.tap();
@@ -3029,6 +3024,12 @@ function VoiceHarnessScreen() {
         visible={workspaceOpen}
         workspace={hostState?.workspace || ""}
         onClose={() => setWorkspaceOpen(false)}
+        onListDirs={async (path) => {
+          if (!clientRef.current?.isOpen()) {
+            return { ok: false, error: "PC is offline" };
+          }
+          return await clientRef.current.rpc({ type: "list_dirs", path }, 12000);
+        }}
         onApply={(nextWs) => {
           clientRef.current?.send({ type: "select", workspace: nextWs });
           const base = nextWs.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() || nextWs;

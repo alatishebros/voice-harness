@@ -987,12 +987,19 @@
     }
 
     .dock-side {
-      width: 108px;
+      width: 152px;
       display: flex;
       align-items: center;
       gap: 8px;
     }
     .dock-side.right { justify-content: flex-end; }
+    .dock-folder-btn {
+      border-color: rgba(217, 119, 6, 0.34);
+    }
+    .dock-folder-btn:hover {
+      border-color: rgba(217, 119, 6, 0.68);
+      background: rgba(217, 119, 6, 0.14);
+    }
 
     .dock-circle-btn {
       width: 44px;
@@ -1329,12 +1336,6 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           <span>New</span>
         </button>
-        <button id="btn-open-ws" class="smart-pill ws-quick-pill hidden" title="Choose PC Workspace folder">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-          </svg>
-          <span id="top-ws-label">Folder</span>
-        </button>
         <button id="btn-open-qr" class="smart-icon-btn accent-ring hidden" title="Pair Phone (QR Code)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
@@ -1534,6 +1535,11 @@
           </div>
 
           <div class="dock-side right">
+            <button id="btn-open-ws" class="dock-circle-btn dock-folder-btn" title="Choose PC Workspace folder">
+              <svg viewBox="0 0 24 24" fill="#d97706" stroke="#92400e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+              </svg>
+            </button>
             <button id="btn-dock-mute" class="dock-circle-btn" title="Mute / Unmute AI voice">
               <svg id="icon-vol-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                 <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
@@ -2035,14 +2041,9 @@
         $("nav-pair")?.classList.toggle("active", v === "pair");
         $("nav-home")?.classList.toggle("active", v === "home");
         $("btn-open-qr")?.classList.toggle("hidden", !hasKey || v === "pair");
-        $("btn-open-ws")?.classList.toggle("hidden", !hasKey || v !== "home");
       }
 
       function updateWorkspaceBtn(wsPath) {
-        const clean = String(wsPath || "").replace(/[\\/]+$/, "");
-        const base = clean.split(/[\\/]/).filter(Boolean).pop() || "Folder";
-        const lbl = $("top-ws-label");
-        if (lbl) lbl.textContent = base;
         const btn = $("btn-open-ws");
         if (btn && wsPath) btn.title = `PC Workspace: ${wsPath} (click to change)`;
       }
@@ -2514,7 +2515,7 @@
             const rec = new SR();
             rec.continuous = true;
             rec.interimResults = true;
-            rec.lang = state.voiceLang === "yo-NG" ? "en-NG" : (state.voiceLang || "en-US");
+            rec.lang = (!state.voiceLang || state.voiceLang === "yo-NG" || state.voiceLang === "en-NG") ? "en-US" : state.voiceLang;
             state.recog = rec;
             let finalText = "";
             rec.onresult = (ev) => {
@@ -2835,8 +2836,13 @@
         if (ev.type === "settings_synced") {
           if (ev.tts_gender) state.ttsGender = ev.tts_gender;
           if (ev.tts_tone) state.ttsTone = ev.tts_tone;
+          if (ev.voice_lang) state.voiceLang = ev.voice_lang;
           if (ev.agent_name) $("set-agent-name").value = ev.agent_name;
           if (typeof ev.user_name === "string") $("set-user-name").value = ev.user_name;
+          if (ev.workspace) {
+            $("set-workspace-val").textContent = ev.workspace;
+            updateWorkspaceBtn(ev.workspace);
+          }
           syncVoiceSegUi();
           return;
         }
@@ -3307,7 +3313,6 @@
         // Once onboarding is complete (key on file), move API into Settings & show clean QR icon in header
         $("nav-seg")?.classList.toggle("hidden", hasKey);
         $("btn-open-qr")?.classList.toggle("hidden", !hasKey || state.view === "pair");
-        $("btn-open-ws")?.classList.toggle("hidden", !hasKey || state.view !== "home");
         $("btn-pair-back-api")?.classList.toggle("hidden", hasKey);
         const devWord = state.boot?.is_mac ? "Mac" : "PC";
         const sub = $("home-hero-sub");

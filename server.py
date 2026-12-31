@@ -683,6 +683,50 @@ p{{color:#71717a;font-size:13.5px;line-height:1.55;margin:10px 0 0}}
             self.clients.discard(ws)
         return ws
 
+    async def handle_api_list_dirs(self, request: web.Request) -> web.Response:
+        if not self._is_authed(request):
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        req_path = str(body.get("path") or "").strip()
+        base = os.path.abspath(os.path.expanduser(req_path)) if req_path else os.path.abspath(self.workspace)
+        if not os.path.isdir(base):
+            base = os.path.abspath(self.workspace)
+        if not os.path.isdir(base):
+            base = str(Path.home())
+        parent = str(Path(base).parent)
+        if parent == base:
+            parent = ""
+        dirs = []
+        try:
+            with os.scandir(base) as it:
+                for entry in it:
+                    try:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                        nm = entry.name
+                        if nm.startswith(".") or nm.startswith("$"):
+                            continue
+                        dirs.append({"name": nm, "path": entry.path})
+                    except OSError:
+                        continue
+        except PermissionError:
+            return web.json_response({"ok": False, "error": f"Permission denied: {base}", "path": base, "parent": parent, "dirs": [], "roots": [], "recent": []})
+        dirs.sort(key=lambda x: x["name"].lower())
+        home = Path.home()
+        roots = []
+        for lbl, p in [("Home", home), ("Desktop", home / "Desktop"), ("Documents", home / "Documents"), ("Downloads", home / "Downloads")]:
+            if p.is_dir():
+                roots.append({"label": lbl, "path": str(p)})
+        if sys.platform == "win32":
+            for drv in ("C:\\", "D:\\", "E:\\"):
+                if os.path.isdir(drv):
+                    roots.append({"label": drv.rstrip("\\"), "path": drv})
+        recents = [str(p) for p in (self.cfg.get("recent_workspaces") or []) if isinstance(p, str) and os.path.isdir(p)][:6]
+        return web.json_response({"ok": True, "path": base, "parent": parent, "dirs": dirs[:120], "roots": roots, "recent": recents, "workspace": self.workspace})
+
     def build_web_app(self) -> web.Application:
         app = web.Application(client_max_size=25 * 1024 * 1024)
         app.router.add_get("/", self.handle_index)
@@ -692,6 +736,7 @@ p{{color:#71717a;font-size:13.5px;line-height:1.55;margin:10px 0 0}}
         app.router.add_get("/api/state", self.handle_api_state)
         app.router.add_post("/api/rescan", self.handle_api_rescan)
         app.router.add_post("/api/select", self.handle_api_select)
+        app.router.add_post("/api/list-dirs", self.handle_api_list_dirs)
         app.router.add_post("/api/prompt", self.handle_api_prompt)
         app.router.add_post("/api/action", self.handle_api_action)
         app.router.add_post("/api/transcribe", self.handle_api_transcribe)
