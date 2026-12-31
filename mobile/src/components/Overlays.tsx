@@ -31,6 +31,27 @@ interface HistoryProps {
   onSpeak: (text: string) => void;
 }
 
+function extractArchiveSnippet(arch: SessionArchive, qLow: string): string {
+  for (const t of arch.turns || []) {
+    const fields: [string, string | undefined][] = [
+      ["You", t.prompt],
+      ["Reply", t.summary],
+      ["Log", t.raw_output],
+    ];
+    for (const [label, raw] of fields) {
+      const txt = String(raw || "");
+      if (!txt) continue;
+      const idx = txt.toLowerCase().indexOf(qLow);
+      if (idx >= 0) {
+        const s = Math.max(0, idx - 26);
+        const e = Math.min(txt.length, idx + qLow.length + 52);
+        return `${label}: ${s > 0 ? "…" : ""}${txt.slice(s, e).replace(/\s+/g, " ").trim()}${e < txt.length ? "…" : ""}`;
+      }
+    }
+  }
+  return "";
+}
+
 export function HistoryModal({
   visible,
   archives,
@@ -41,6 +62,28 @@ export function HistoryModal({
   onSpeak,
 }: HistoryProps) {
   const [selected, setSelected] = useState<SessionArchive | null>(null);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (!visible) {
+      setSelected(null);
+      setQuery("");
+    }
+  }, [visible]);
+
+  const qLow = query.trim().toLowerCase();
+  const filteredArchives = useMemo(() => {
+    if (!qLow) return archives;
+    return archives.filter((arch) => {
+      if ((arch.title || "").toLowerCase().includes(qLow)) return true;
+      return (arch.turns || []).some(
+        (t) =>
+          (t.prompt || "").toLowerCase().includes(qLow) ||
+          (t.summary || "").toLowerCase().includes(qLow) ||
+          (t.raw_output || "").toLowerCase().includes(qLow)
+      );
+    });
+  }, [archives, qLow]);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -74,7 +117,28 @@ export function HistoryModal({
           </Pressable>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scroll}>
+        {!selected && archives.length > 0 && (
+          <View style={styles.searchWrap}>
+            <Ionicons name="search-outline" size={16} color={COLORS.muted} />
+            <TextInput
+              style={styles.searchInput}
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search conversations & logs by word…"
+              placeholderTextColor={COLORS.muted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+            {!!query && (
+              <Pressable onPress={() => setQuery("")} hitSlop={8}>
+                <Ionicons name="close-circle" size={16} color={COLORS.muted} />
+              </Pressable>
+            )}
+          </View>
+        )}
+
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           {selected ? (
             (selected.turns || []).map((t) => (
               <View key={t.turn_id} style={styles.card}>
@@ -102,49 +166,143 @@ export function HistoryModal({
                 Completed conversations appear here when you tap + New or after the idle timer.
               </Text>
             </View>
+          ) : filteredArchives.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Ionicons name="search-outline" size={32} color={COLORS.muted} />
+              <Text style={styles.emptyTitle}>No matches found</Text>
+              <Text style={styles.emptySub}>
+                No conversations or logs contain “{query.trim()}”.
+              </Text>
+            </View>
           ) : (
             <>
-              {archives.map((arch) => (
-                <View key={arch.id} style={styles.archRow}>
-                  <Pressable
-                    style={{ flex: 1 }}
-                    onPress={() => {
-                      haptics.tap();
-                      setSelected(null);
-                      onOpenArchive(arch);
-                    }}
-                  >
-                    <Text style={styles.archTitle} numberOfLines={1}>
-                      {arch.title || "Voice session"}
-                    </Text>
-                    <Text style={styles.archMeta}>
-                      {(arch.turns || []).length} turn{(arch.turns || []).length === 1 ? "" : "s"} ·{" "}
-                      {formatRelativeTime(arch.ts)} · Tap to continue
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    style={{ padding: 8 }}
-                    onPress={() => {
-                      haptics.selection();
-                      onDeleteArchive(arch.id);
-                    }}
-                  >
-                    <Ionicons name="trash-outline" size={16} color={COLORS.muted} />
-                  </Pressable>
-                </View>
-              ))}
-              <Pressable
-                style={styles.dangerBtn}
-                onPress={() => {
-                  haptics.warning();
-                  onClearArchives();
-                }}
-              >
-                <Text style={styles.dangerBtnText}>Clear All Archived History</Text>
-              </Pressable>
+              {filteredArchives.map((arch) => {
+                const snippet = qLow ? extractArchiveSnippet(arch, qLow) : "";
+                return (
+                  <View key={arch.id} style={styles.archRow}>
+                    <Pressable
+                      style={{ flex: 1 }}
+                      onPress={() => {
+                        haptics.tap();
+                        setSelected(null);
+                        onOpenArchive(arch);
+                      }}
+                    >
+                      <Text style={styles.archTitle} numberOfLines={1}>
+                        {arch.title || "Voice session"}
+                      </Text>
+                      <Text style={styles.archMeta}>
+                        {(arch.turns || []).length} turn{(arch.turns || []).length === 1 ? "" : "s"} ·{" "}
+                        {formatRelativeTime(arch.ts)} · Tap to continue
+                      </Text>
+                      {!!snippet && (
+                        <Text style={styles.archSnippet} numberOfLines={2}>
+                          {snippet}
+                        </Text>
+                      )}
+                    </Pressable>
+                    <Pressable
+                      style={{ padding: 8 }}
+                      onPress={() => {
+                        haptics.selection();
+                        onDeleteArchive(arch.id);
+                      }}
+                    >
+                      <Ionicons name="trash-outline" size={16} color={COLORS.muted} />
+                    </Pressable>
+                  </View>
+                );
+              })}
+              {!qLow && (
+                <Pressable
+                  style={styles.dangerBtn}
+                  onPress={() => {
+                    haptics.warning();
+                    onClearArchives();
+                  }}
+                >
+                  <Text style={styles.dangerBtnText}>Clear All Archived History</Text>
+                </Pressable>
+              )}
             </>
           )}
         </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
+/* ==================== 1-TAP WORKSPACE QUICK MODAL ==================== */
+interface WorkspaceQuickProps {
+  visible: boolean;
+  workspace: string;
+  onClose: () => void;
+  onApply: (nextWorkspace: string) => void;
+}
+
+export function WorkspaceQuickModal({
+  visible,
+  workspace,
+  onClose,
+  onApply,
+}: WorkspaceQuickProps) {
+  const [val, setVal] = useState(workspace);
+
+  useEffect(() => {
+    if (visible) setVal(workspace);
+  }, [workspace, visible]);
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.quickBackdrop}>
+        <View style={styles.quickCard}>
+          <View style={styles.quickHead}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Ionicons name="folder-open-outline" size={18} color={COLORS.accent} />
+              <Text style={styles.title}>PC Workspace</Text>
+            </View>
+            <Pressable style={styles.iconBtn} onPress={onClose}>
+              <Ionicons name="close" size={18} color={COLORS.textSecondary} />
+            </Pressable>
+          </View>
+          <Text style={styles.mutedLine}>
+            Choose which folder on your computer Voice Harness works in.
+          </Text>
+          <TextInput
+            style={[styles.input, { fontFamily: "monospace", fontSize: 13 }]}
+            value={val}
+            onChangeText={setVal}
+            placeholder="C:\Users\You\Projects\MyApp"
+            placeholderTextColor={COLORS.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoFocus
+            returnKeyType="done"
+            onSubmitEditing={() => {
+              if (val.trim()) {
+                haptics.success();
+                onApply(val.trim());
+                onClose();
+              }
+            }}
+          />
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
+            <Pressable style={styles.ghostPillBtn} onPress={onClose}>
+              <Text style={styles.ghostPillText}>Cancel</Text>
+            </Pressable>
+            <Pressable
+              style={styles.applyBtn}
+              onPress={() => {
+                if (!val.trim()) return;
+                haptics.success();
+                onApply(val.trim());
+                onClose();
+              }}
+            >
+              <Text style={styles.applyBtnText}>Switch Folder</Text>
+            </Pressable>
+          </View>
+        </View>
       </View>
     </Modal>
   );
@@ -181,6 +339,24 @@ const IDLE_CHOICES = [
   { label: "10m", value: 10 },
   { label: "30m", value: 30 },
   { label: "Off", value: 0 },
+];
+
+const VOICE_LANG_CHOICES = [
+  { code: "en-US", label: "English (US)" },
+  { code: "en-GB", label: "English (UK)" },
+  { code: "en-NG", label: "English (NG)" },
+  { code: "yo-NG", label: "Yoruba (NG)" },
+  { code: "de-DE", label: "Deutsch" },
+  { code: "nl-NL", label: "Nederlands" },
+  { code: "es-ES", label: "Español" },
+  { code: "fr-FR", label: "Français" },
+  { code: "it-IT", label: "Italiano" },
+  { code: "pt-BR", label: "Português" },
+  { code: "hi-IN", label: "हिन्दी" },
+  { code: "ja-JP", label: "日本語" },
+  { code: "ko-KR", label: "한국어" },
+  { code: "zh-CN", label: "中文" },
+  { code: "ar-SA", label: "العربية" },
 ];
 
 export function SettingsModal({
@@ -347,6 +523,32 @@ export function SettingsModal({
                   >
                     <Text style={[styles.segPillText, active && styles.segPillTextActive]}>
                       {t === "upbeat" ? "Upbeat" : "Calm"}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={[styles.card, { paddingVertical: 12, marginBottom: 10 }]}>
+            <Text style={styles.settingTitle}>Voice Language</Text>
+            <Text style={[styles.settingDesc, { marginBottom: 10 }]}>
+              Spoken prompt &amp; reply language (Yoruba uses AI audio transcription)
+            </Text>
+            <View style={styles.langGrid}>
+              {VOICE_LANG_CHOICES.map((opt) => {
+                const active = (settings.voiceLang || "en-US") === opt.code;
+                return (
+                  <Pressable
+                    key={opt.code}
+                    style={[styles.langChip, active && styles.langChipActive]}
+                    onPress={() => {
+                      haptics.selection();
+                      onUpdateSettings({ ...settings, voiceLang: opt.code });
+                    }}
+                  >
+                    <Text style={[styles.langChipText, active && styles.langChipTextActive]}>
+                      {opt.label}
                     </Text>
                   </Pressable>
                 );
@@ -1151,6 +1353,76 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     fontSize: 12,
     marginTop: 3,
+  },
+  archSnippet: {
+    color: COLORS.accent,
+    fontSize: 12,
+    marginTop: 5,
+    lineHeight: 16,
+  },
+  searchWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    height: 40,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  searchInput: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 13.5,
+    paddingVertical: 0,
+  },
+  langGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  langChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.bg,
+  },
+  langChipActive: {
+    backgroundColor: COLORS.text,
+    borderColor: COLORS.text,
+  },
+  langChipText: {
+    color: COLORS.muted,
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  langChipTextActive: {
+    color: COLORS.bg,
+  },
+  quickBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.72)",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+  },
+  quickCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    padding: 18,
+  },
+  quickHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
   },
   dangerBtn: {
     marginTop: 10,

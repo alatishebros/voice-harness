@@ -127,11 +127,15 @@ def extract_repo_vocabulary(workspace: str, max_terms: int = 200) -> List[str]:
 
 
 def clean_spoken_reply(text: str) -> str:
-    """Strip markdown symbols and raw tool/JSON lines so spoken & displayed replies read naturally."""
+    """Strip markdown symbols, literal escapes, and raw tool/JSON lines so replies read naturally."""
     if not text:
         return ""
+    # Unescape literal JSON-escaped newlines/quotes only when not part of a Windows path (\new_folder, \temp)
+    raw = str(text).replace("\\r\\n", "\n")
+    raw = re.sub(r"(?<![A-Za-z0-9_:\\/])\\n(?![A-Za-z0-9_.-])", "\n", raw)
+    raw = raw.replace('\\"', '"').replace("\\'", "'")
     out_lines: List[str] = []
-    for raw_ln in str(text).splitlines():
+    for raw_ln in raw.splitlines():
         ln = raw_ln.strip()
         if not ln:
             continue
@@ -139,8 +143,10 @@ def clean_spoken_reply(text: str) -> str:
             continue
         if (ln.startswith("{") and ln.endswith("}")) or (ln.startswith("[{") and ln.endswith("}]")):
             continue
-        # Strip inline markdown formatting
+        # Strip inline markdown formatting & markdown links [label](url) -> label
         ln = re.sub(r"^#{1,6}\s+", "", ln)
+        ln = re.sub(r"^[-*•]\s+", "", ln)
+        ln = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", ln)
         ln = re.sub(r"\*\*([^*]+)\*\*", r"\1", ln)
         ln = re.sub(r"__([^_]+)__", r"\1", ln)
         ln = re.sub(r"`([^`]+)`", r"\1", ln)
@@ -150,6 +156,39 @@ def clean_spoken_reply(text: str) -> str:
     joined = " ".join(out_lines)
     joined = re.sub(r"\s+", " ", joined).strip()
     return joined
+
+
+def prepare_text_for_tts(text: str) -> str:
+    """Convert any reply into clean, natural spoken prose (never says 'backslash', raw paths, or code noise)."""
+    s = clean_spoken_reply(text)
+    if not s:
+        return ""
+    # 1. Collapse full Windows paths (e.g. C:\Users\Admin\Desktop\btc_bot\portfolio.log -> portfolio.log)
+    def _short_win_path(m: re.Match) -> str:
+        parts = [p for p in re.split(r"[\\/]+", m.group(0).strip("\"'`")) if p and not re.match(r"^[A-Za-z]:$", p)]
+        if not parts:
+            return ""
+        return parts[-1]
+
+    s = re.sub(r"[A-Za-z]:\\(?:[^\s,;\"'`()<>|]+\\)*[^\s,;\"'`()<>|]*", _short_win_path, s)
+    # 2. Collapse UNC or multi-segment backslash paths (\folder\file.py -> file.py)
+    s = re.sub(r"(?:^|\s)\\+(?:[^\s,;\"'`()<>|\\]+\\+)+([^\s,;\"'`()<>|\\]+)", r" \1", s)
+    # 3. Collapse deep Unix paths (/Users/foo/bar/app.py -> app.py)
+    s = re.sub(r"(?:^|\s)/(?:[\w.-]+/){2,}([\w.-]+)", r" \1", s)
+    # 4. Shorten raw https:// URLs to domain name so TTS doesn't read 'h t t p s colon slash slash...'
+    s = re.sub(r"https?://(?:www\.)?([^/\s]+)(?:/[^\s]*)?", r"\1", s)
+    # 5. Strip ISO timestamps like 2026-12-30T14:22:11.348Z or [INFO] log prefixes
+    s = re.sub(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b", "", s)
+    s = re.sub(r"\[(?:INFO|WARN|WARNING|ERROR|DEBUG|TRACE)\]\s*", "", s, flags=re.IGNORECASE)
+    # 6. Never allow any literal backslash to reach TTS (so it NEVER says "backslash"!)
+    s = s.replace("\\", " ")
+    # 7. Make snake_case identifiers sound natural (btc_portfolio_log -> btc portfolio log)
+    s = re.sub(r"(?<=[A-Za-z0-9])_(?=[A-Za-z0-9])", " ", s)
+    # 8. Remove stray markdown/code punctuation that TTS reads awkwardly
+    s = re.sub(r"[`*~|^<>]", "", s)
+    s = re.sub(r"\s+([,.;:!?])", r"\1", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
 
 
 def fallback_summarize(prompt: str, raw_output: str, exit_code: int) -> str:
@@ -179,6 +218,36 @@ def fallback_summarize(prompt: str, raw_output: str, exit_code: int) -> str:
     return tail
 
 
+VOICE_LANGUAGES: Dict[str, str] = {
+    "en-US": "English (US)",
+    "en-GB": "English (UK)",
+    "en-NG": "English (Nigeria)",
+    "yo-NG": "Yoruba (Nigeria)",
+    "de-DE": "German",
+    "nl-NL": "Dutch",
+    "es-ES": "Spanish",
+    "fr-FR": "French",
+    "it-IT": "Italian",
+    "pt-BR": "Portuguese",
+    "hi-IN": "Hindi",
+    "ja-JP": "Japanese",
+    "ko-KR": "Korean",
+    "zh-CN": "Chinese",
+    "ar-SA": "Arabic",
+}
+
+
+def normalize_voice_lang(lang: str) -> str:
+    raw = str(lang or "").strip()
+    if raw in VOICE_LANGUAGES:
+        return raw
+    low = raw.lower()
+    for code in VOICE_LANGUAGES:
+        if code.lower() == low:
+            return code
+    return "en-US"
+
+
 TTS_VOICE_PRESETS: Dict[Tuple[str, str], Tuple[str, str]] = {
     ("female", "calm"): ("Kore", "calm, clear, composed, and concise"),
     ("female", "upbeat"): ("Zephyr", "warm, bright, upbeat, and concise"),
@@ -187,10 +256,10 @@ TTS_VOICE_PRESETS: Dict[Tuple[str, str], Tuple[str, str]] = {
 }
 
 EDGE_VOICE_PRESETS: Dict[Tuple[str, str], Tuple[str, str, str]] = {
-    ("female", "calm"): ("en-US-AvaNeural", "+2%", "+0Hz"),
-    ("female", "upbeat"): ("en-US-EmmaNeural", "+7%", "+2Hz"),
-    ("male", "calm"): ("en-US-AndrewNeural", "+2%", "-2Hz"),
-    ("male", "upbeat"): ("en-US-BrianNeural", "+7%", "+2Hz"),
+    ("female", "calm"): ("en-US-AvaMultilingualNeural", "+2%", "+0Hz"),
+    ("female", "upbeat"): ("en-US-EmmaMultilingualNeural", "+7%", "+2Hz"),
+    ("male", "calm"): ("en-US-AndrewMultilingualNeural", "+2%", "-2Hz"),
+    ("male", "upbeat"): ("en-US-BrianMultilingualNeural", "+7%", "+2Hz"),
 }
 
 
@@ -241,9 +310,11 @@ class VoiceEngine:
         user_name: str = "",
         tts_gender: str = "female",
         tts_tone: str = "calm",
+        voice_lang: str = "en-US",
     ):
         self.tts_gender = "male" if str(tts_gender or "").strip().lower() == "male" else "female"
         self.tts_tone = "upbeat" if str(tts_tone or "").strip().lower() == "upbeat" else "calm"
+        self.voice_lang = normalize_voice_lang(voice_lang)
         resolved_voice, _ = resolve_tts_voice(self.tts_gender, self.tts_tone, tts_voice or "Kore")
         self.tts_voice = resolved_voice
         self.agent_name = (agent_name or "Mic").strip() or "Mic"
@@ -328,14 +399,23 @@ class VoiceEngine:
             trimmed = trimmed[:2000] + "\n...[truncated]...\n" + trimmed[-5500:]
         aname = (self.agent_name or "Mic").strip() or "Mic"
         uname_hint = f" Address the user as {self.user_name} naturally when fitting." if self.user_name else ""
+        lang_name = VOICE_LANGUAGES.get(self.voice_lang, "English (US)")
+        lang_rule = (
+            f"- Reply naturally in {lang_name} (keep code/app names accurate; handle mixed English code-switching smoothly).\n"
+            if not self.voice_lang.startswith("en-")
+            else ""
+        )
         sys_prompt = (
             f"You are {aname}, the AI voice assistant inside Voice Harness. "
             "Produce a razor-sharp, concise spoken reply to the user based on the output below.\n"
             "Rules:\n"
             f"- Speak directly in first person as {aname} (never refer to 'Hydrogen', 'Gemini', 'the harness', or 'exit code 0' unless an error occurred).{uname_hint}\n"
-            "- Keep it to 1-2 short sentences (ideally under 25-30 words). Zero filler, zero markdown, zero code fences, zero bullet points.\n"
+            f"{lang_rule}"
+            "- Keep it to 1-2 short natural spoken sentences (ideally under 30-35 words). Zero filler, zero markdown, zero code fences, zero bullet points.\n"
+            "- NEVER read raw log lines, timestamps, JSON, or full Windows/Unix file paths (never include backslashes like C:\\Users\\...). Refer to files by short natural names only.\n"
+            "- ANALYZE & SYNTHESIZE: If the output contains logs, metrics, trading/portfolio entries, or status dumps, interpret the actual bottom line directly (e.g., whether they're up or down, net P&L, active status, latest event) instead of reciting raw lines.\n"
             f"- If the output is already a direct conversational answer from {aname}, return that exact concise answer cleanly without meta-narration.\n"
-            "- For commands or tool runs, state the concrete outcome, exact numbers, file names, or error directly."
+            "- For commands or tool runs, state the concrete outcome, exact numbers, short file names, or error directly."
         )
         user_msg = (
             f"Assistant: {aname} (App: Voice Harness)\n"
@@ -362,9 +442,11 @@ class VoiceEngine:
             "summary": fallback_summarize(prompt, raw_output, exit_code),
         }
 
-    def set_voice_prefs(self, gender: str = "female", tone: str = "calm") -> Tuple[str, str, str]:
+    def set_voice_prefs(self, gender: str = "female", tone: str = "calm", voice_lang: Optional[str] = None) -> Tuple[str, str, str]:
         self.tts_gender = "male" if str(gender or "").strip().lower() == "male" else "female"
         self.tts_tone = "upbeat" if str(tone or "").strip().lower() == "upbeat" else "calm"
+        if voice_lang is not None:
+            self.voice_lang = normalize_voice_lang(voice_lang)
         v, _ = resolve_tts_voice(self.tts_gender, self.tts_tone)
         self.tts_voice = v
         return self.tts_gender, self.tts_tone, self.tts_voice
@@ -379,9 +461,11 @@ class VoiceEngine:
             return {"ok": False, "provider": "browser", "audio_b64": "", "mime_type": ""}
         voice_id, rate, pitch = EDGE_VOICE_PRESETS.get(
             (gender, tone),
-            ("en-US-AvaNeural", "+2%", "+0Hz"),
+            ("en-US-AvaMultilingualNeural", "+2%", "+0Hz"),
         )
-        clean = clean_spoken_reply(text)[:800]
+        if self.voice_lang == "en-NG":
+            voice_id = "en-NG-AbeoNeural" if gender == "male" else "en-NG-EzinneNeural"
+        clean = prepare_text_for_tts(text)[:800]
         if not clean:
             return {"ok": False, "provider": "browser", "audio_b64": "", "mime_type": ""}
 
@@ -425,10 +509,13 @@ class VoiceEngine:
         """Generate natural speech via Gemini HD TTS when available, else fast Edge Neural TTS."""
         if not (text or "").strip():
             return {"ok": False, "provider": "browser", "audio_b64": "", "mime_type": ""}
+        spoken_text = prepare_text_for_tts(text)[:800]
+        if not spoken_text:
+            return {"ok": False, "provider": "browser", "audio_b64": "", "mime_type": ""}
         use_gender = gender if gender in ("female", "male") else self.tts_gender
         use_tone = tone if tone in ("calm", "upbeat") else self.tts_tone
         if not self.gemini_ready:
-            return self._synthesize_edge_tts(text, use_gender, use_tone)
+            return self._synthesize_edge_tts(spoken_text, use_gender, use_tone)
         preset_voice, style_desc = resolve_tts_voice(use_gender, use_tone, self.tts_voice or "Kore")
         chosen_voice = voice or preset_voice
 
@@ -439,7 +526,7 @@ class VoiceEngine:
                     "type": "user_input",
                     "content": [{
                         "type": "text",
-                        "text": text.strip()[:800],
+                        "text": spoken_text,
                         "annotations": [{
                             "type": "speech_metadata",
                             "style": style_desc,

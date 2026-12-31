@@ -270,7 +270,7 @@ def _short_agent_alias(agent_name: str) -> str:
     return clean
 
 
-def _voice_system_instruction(workspace: str, agent_name: str = "Mic", user_name: str = "") -> str:
+def _voice_system_instruction(workspace: str, agent_name: str = "Mic", user_name: str = "", voice_lang: str = "en-US") -> str:
     aname = (agent_name or "Mic").strip() or "Mic"
     short = _short_agent_alias(aname)
     uname = (user_name or "").strip()
@@ -280,16 +280,28 @@ def _voice_system_instruction(workspace: str, agent_name: str = "Mic", user_name
         if uname
         else ""
     )
+    from voice_engine import VOICE_LANGUAGES, normalize_voice_lang
+    norm_lang = normalize_voice_lang(voice_lang)
+    lang_label = VOICE_LANGUAGES.get(norm_lang, "English (US)")
+    lang_line = (
+        f"- LANGUAGE: The user's selected voice language is **{lang_label}** (`{norm_lang}`). Understand and reply naturally in **{lang_label}** (including natural code-switching with English technical terms like app names or git/code keywords), while keeping shell commands and file paths accurate.\n"
+        if not norm_lang.startswith("en-")
+        else ""
+    )
     return (
         "IDENTITY:\n"
         f"- Your assistant name is **{aname}**{alias_line}, running inside the **Voice Harness** app.\n"
         f"- Always introduce and refer to yourself as **{aname}** (or **{short}**). Never call yourself Hydrogen, Gemini, Claude, ChatGPT, or reveal internal model codenames.\n"
         f"{user_line}"
+        f"{lang_line}"
         "- You can launch, focus, and direct local agent harnesses & dev tools (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, VS Code, terminals, and background scripts like trading algos) via `open_target`, `focus_window`, and `run_shell`.\n\n"
-        "RESPONSE STYLE (STRICT):\n"
-        "- Be extraordinarily precise and concise.\n"
-        "- Answer in 1 to 2 crisp sentences (under 35 words) unless the user explicitly asks for details, code, or a full list.\n"
-        "- Lead immediately with the exact answer, action taken, value, or error.\n"
+        "RESPONSE STYLE (STRICT — READ ALOUD BY VOICE TTS):\n"
+        "- Your reply is spoken aloud to the user over audio. Write natural, clean spoken English.\n"
+        "- Be extraordinarily precise and concise: answer in 1 to 2 crisp sentences (under 35 words) unless the user explicitly asks for details, code, or a full list.\n"
+        "- Lead immediately with the direct bottom-line answer, action taken, value, or error.\n"
+        "- NEVER read raw log lines, timestamps, JSON blobs, stack traces, or tables aloud.\n"
+        "- LOG & DATA ANALYSIS: When inspecting logs, portfolios, trading bots, or command outputs (e.g., 'what is my BTC log doing — are we winning or losing?'), ALWAYS analyze the actual numbers/events first and answer the user's real question in plain English (e.g., net profit/loss, win/loss status, current balance/position, and latest key event) — NEVER dump or recite raw log lines.\n"
+        "- NEVER include raw full file paths with backslashes (like C:\\Users\\...) or markdown/code syntax in spoken replies. Refer to files simply by short name (e.g., 'your BTC portfolio log' or 'app.py').\n"
         "- Never use filler openings ('Sure!', 'Certainly!', 'I can help with that!') or unnecessary wrap-ups.\n\n"
         "GARBLED / UNCLEAR VOICE INPUT (DEEP CORRECTION):\n"
         "- Voice transcripts occasionally arrive with mixed-up homophones, duplicate stutter words, or garbled/nonsensical phrasing.\n"
@@ -478,12 +490,14 @@ class HarnessSession:
         safe_mode: bool = False,
         device_id: str = "",
         host_secret_hash: str = "",
+        voice_lang: str = "en-US",
     ):
         self.harness_id = harness_id
         self.spec = spec
         self.workspace = workspace if os.path.isdir(workspace) else os.getcwd()
         self.agent_name = (agent_name or "Mic").strip() or "Mic"
         self.user_name = (user_name or "").strip()
+        self.voice_lang = (voice_lang or "en-US").strip() or "en-US"
         self.safe_mode: bool = bool(safe_mode)
         self.device_id: str = (device_id or "").strip()
         self.host_secret_hash: str = (host_secret_hash or "").strip()
@@ -709,8 +723,10 @@ class HarnessSession:
         if not self.chat_messages:
             self.chat_messages.append({
                 "role": "system",
-                "content": _voice_system_instruction(self.workspace, self.agent_name, self.user_name),
+                "content": _voice_system_instruction(self.workspace, self.agent_name, self.user_name, self.voice_lang),
             })
+        elif isinstance(self.chat_messages[0], dict) and self.chat_messages[0].get("role") == "system":
+            self.chat_messages[0]["content"] = _voice_system_instruction(self.workspace, self.agent_name, self.user_name, self.voice_lang)
         self.chat_messages.append({"role": "user", "content": prompt})
         self.chat_messages = self._prune_chat_history(self.chat_messages, max_tail=12)
 
@@ -885,7 +901,7 @@ class HarnessSession:
             await emit({"type": "chunk", "turn_id": turn_id, "stream": "stderr", "text": err + "\n"})
             return {"exit_code": 1, "raw_output": err, "duration_sec": 0.0}
 
-        sys_inst = _voice_system_instruction(self.workspace, self.agent_name, self.user_name)
+        sys_inst = _voice_system_instruction(self.workspace, self.agent_name, self.user_name, self.voice_lang)
         tools = [
             {"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
             for t in COMMON_TOOL_DEFS
@@ -1015,7 +1031,7 @@ class HarnessSession:
             self._genai_client_key = api_key
             self._gemini_exhausted_models.clear()
         client = self._genai_client
-        sys_inst = _voice_system_instruction(self.workspace, self.agent_name, self.user_name)
+        sys_inst = _voice_system_instruction(self.workspace, self.agent_name, self.user_name, self.voice_lang)
         chunks: List[str] = []
         prev_id = self.external_session_id
 

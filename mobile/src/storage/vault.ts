@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   relayUrl: DEFAULT_RELAY_HTTP,
   voiceGender: "female",
   voiceTone: "calm",
+  voiceLang: "en-US",
   agentName: "Mic",
   userName: "",
   wakeWords: "",

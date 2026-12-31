@@ -96,7 +96,7 @@ if os.name == "nt":
 else:
     winreg = None  # type: ignore
 
-APP_VERSION = "1.1.4"
+APP_VERSION = "1.1.5"
 WINDOW_TITLE = "Voice Harness Desktop App"
 UPDATE_MANIFEST_URL = "https://voiceharness.ai/api/host-version"
 APP_DIR = DATA_DIR
@@ -793,6 +793,7 @@ class VoiceHarnessDesktopApp:
             "safe_mode": bool(self.cfg.get("safe_mode", False)),
             "tts_gender": str(self.cfg.get("tts_gender") or "female"),
             "tts_tone": str(self.cfg.get("tts_tone") or "calm"),
+            "voice_lang": str(self.cfg.get("voice_lang") or "en-US"),
             "startup_enabled": is_startup_enabled(),
             "connected_count": self._connected_count,
             "device_id": did,
@@ -1015,13 +1016,16 @@ class VoiceHarnessDesktopApp:
             self._agent.set_safe_mode(on)
         return {"ok": True, "safe_mode": on}
 
-    def set_voice_prefs(self, gender: str = "female", tone: str = "calm") -> Dict[str, Any]:
+    def set_voice_prefs(self, gender: str = "female", tone: str = "calm", voice_lang: str = "") -> Dict[str, Any]:
+        from voice_engine import normalize_voice_lang, resolve_tts_voice
         g = "male" if str(gender or "").strip().lower() == "male" else "female"
         t = "upbeat" if str(tone or "").strip().lower() == "upbeat" else "calm"
+        vl = normalize_voice_lang(voice_lang or self.cfg.get("voice_lang") or "en-US")
         self.cfg["tts_gender"] = g
         self.cfg["tts_tone"] = t
+        self.cfg["voice_lang"] = vl
         if self._agent:
-            ng, nt, nv = self._agent.set_voice_prefs(g, t)
+            ng, nt, nv = self._agent.set_voice_prefs(g, t, vl)
             self.cfg["tts_voice"] = nv
             if self._loop and self._loop.is_running():
                 asyncio.run_coroutine_threadsafe(
@@ -1029,11 +1033,10 @@ class VoiceHarnessDesktopApp:
                     self._loop,
                 )
         else:
-            from voice_engine import resolve_tts_voice
             v, _ = resolve_tts_voice(g, t)
             self.cfg["tts_voice"] = v
             save_config(self.cfg)
-        return {"ok": True, "tts_gender": g, "tts_tone": t}
+        return {"ok": True, "tts_gender": g, "tts_tone": t, "voice_lang": vl}
 
     def open_external_url(self, url: str) -> Dict[str, Any]:
         u = str(url or "").strip()
@@ -1344,7 +1347,13 @@ class VoiceHarnessDesktopApp:
             return  # Microsoft Store manages updates automatically (Store Policy 10.2.7)
         def _worker():
             try:
-                req = urllib.request.Request(UPDATE_MANIFEST_URL, headers={"User-Agent": f"VoiceHarnessHost/{APP_VERSION}"})
+                did = str(self.ident.get("device_id") or "").strip()
+                d_hash = hashlib.sha256(f"vh-metrics-v1:{did}".encode("utf-8")).hexdigest() if did else ""
+                os_tag = "macos" if IS_MAC else ("windows" if os.name == "nt" else "linux")
+                hdrs = {"User-Agent": f"VoiceHarnessHost/{APP_VERSION}", "X-VH-OS": os_tag}
+                if d_hash:
+                    hdrs["X-VH-Device-Hash"] = d_hash
+                req = urllib.request.Request(UPDATE_MANIFEST_URL, headers=hdrs)
                 with urllib.request.urlopen(req, timeout=8) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 latest = str(data.get("version") or "").strip()

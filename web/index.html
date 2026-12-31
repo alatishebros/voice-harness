@@ -23,7 +23,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=29" />
+  <link rel="stylesheet" href="/static/styles.css?v=30" />
   <title>Mic by Voice Harness</title>
 </head>
 <body>
@@ -49,8 +49,12 @@
         </button>
       </div>
 
-      <!-- Top-Right Controls: New Session Pill (when active) + Roll-out Menu -->
+      <!-- Top-Right Controls: 1-Tap Workspace Folder + New Session Pill + Roll-out Menu -->
       <div class="topbar-right">
+        <button id="btn-workspace-quick" class="new-session-btn workspace-quick-btn" title="Switch PC Workspace folder" aria-label="Switch PC Workspace folder" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span id="ws-quick-label">Folder</span>
+        </button>
         <button id="btn-new-session" class="new-session-btn hidden" title="Archive &amp; start fresh session" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           <span>New</span>
@@ -390,6 +394,30 @@
 
       <div class="setting-row">
         <div>
+          <div class="setting-title">Voice Language</div>
+          <div class="setting-desc">Spoken prompt &amp; reply language (Yoruba uses AI audio transcription)</div>
+        </div>
+        <select id="voice-lang-select" class="field-input voice-lang-select" aria-label="Voice Language">
+          <option value="en-US">English (US)</option>
+          <option value="en-GB">English (UK)</option>
+          <option value="en-NG">English (Nigeria)</option>
+          <option value="yo-NG">Yoruba (Nigeria)</option>
+          <option value="de-DE">Deutsch (German)</option>
+          <option value="nl-NL">Nederlands (Dutch)</option>
+          <option value="es-ES">Español (Spanish)</option>
+          <option value="fr-FR">Français (French)</option>
+          <option value="it-IT">Italiano (Italian)</option>
+          <option value="pt-BR">Português (Brazil)</option>
+          <option value="hi-IN">हिन्दी (Hindi)</option>
+          <option value="ja-JP">日本語 (Japanese)</option>
+          <option value="ko-KR">한국어 (Korean)</option>
+          <option value="zh-CN">中文 (Chinese)</option>
+          <option value="ar-SA">العربية (Arabic)</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <div>
           <div class="setting-title">Preview Voice</div>
           <div class="setting-desc">Hear a quick sample of your choice</div>
         </div>
@@ -460,6 +488,9 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
           </button>
         </div>
+      </div>
+      <div id="history-search-wrap" class="history-search-wrap">
+        <input id="history-search" class="field-input" type="search" placeholder="Search conversations &amp; logs by word…" autocomplete="off" />
       </div>
       <div id="history-list" class="history-list"></div>
       <div id="history-detail" class="history-detail hidden"></div>
@@ -644,6 +675,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=46"></script>
+  <script src="/static/app.js?v=47"></script>
 </body>
 </html>

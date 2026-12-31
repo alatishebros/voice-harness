@@ -20,6 +20,7 @@ import secrets
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -123,6 +124,7 @@ class HostAgent:
         agent_name = str(cfg.get("agent_name") or "Mic").strip() or "Mic"
         user_name = str(cfg.get("user_name") or "").strip()
         safe_mode = bool(cfg.get("safe_mode", False))
+        voice_lang = str(cfg.get("voice_lang") or "en-US").strip() or "en-US"
         self.session = HarnessSession(
             chosen,
             self.harnesses[chosen],
@@ -132,6 +134,7 @@ class HostAgent:
             safe_mode=safe_mode,
             device_id=self.device_id,
             host_secret_hash=self.host_secret_hash,
+            voice_lang=voice_lang,
         )
         self.voice = VoiceEngine(
             tts_voice=str(cfg.get("tts_voice") or "Kore"),
@@ -139,6 +142,7 @@ class HostAgent:
             user_name=user_name,
             tts_gender=str(cfg.get("tts_gender") or "female"),
             tts_tone=str(cfg.get("tts_tone") or "calm"),
+            voice_lang=voice_lang,
         )
         self.on_settings_change: Optional[Callable[[Dict[str, Any]], None]] = None
         self.history: List[Dict[str, Any]] = []
@@ -175,6 +179,7 @@ class HostAgent:
             "tts_voice": self.voice.tts_voice,
             "tts_gender": self.voice.tts_gender,
             "tts_tone": self.voice.tts_tone,
+            "voice_lang": self.voice.voice_lang,
             "agent_name": str(self.cfg.get("agent_name") or "Mic").strip() or "Mic",
             "user_name": str(self.cfg.get("user_name") or "").strip(),
             "wake_words": str(self.cfg.get("wake_words") or "").strip(),
@@ -537,13 +542,16 @@ class HostAgent:
                 self.cfg["user_name"] = str(data.get("user_name") or "").strip()[:40]
             if "wake_words" in data:
                 self.cfg["wake_words"] = str(data.get("wake_words") or "").strip()[:240]
-            if "tts_gender" in data or "tts_tone" in data:
+            if "tts_gender" in data or "tts_tone" in data or "voice_lang" in data:
                 g = str(data.get("tts_gender") or self.voice.tts_gender)
                 t = str(data.get("tts_tone") or self.voice.tts_tone)
-                ng, nt, nv = self.voice.set_voice_prefs(g, t)
+                vl = str(data.get("voice_lang") or self.voice.voice_lang)
+                ng, nt, nv = self.voice.set_voice_prefs(g, t, vl)
                 self.cfg["tts_gender"] = ng
                 self.cfg["tts_tone"] = nt
                 self.cfg["tts_voice"] = nv
+                self.cfg["voice_lang"] = self.voice.voice_lang
+                self.session.voice_lang = self.voice.voice_lang
             if isinstance(data.get("quick_chips"), list):
                 cleaned_chips = []
                 for item in data["quick_chips"][:6]:
@@ -566,6 +574,7 @@ class HostAgent:
                         "user_name": self.cfg["user_name"],
                         "tts_gender": self.voice.tts_gender,
                         "tts_tone": self.voice.tts_tone,
+                        "voice_lang": self.voice.voice_lang,
                     })
                 except Exception:
                     pass
@@ -591,11 +600,13 @@ class HostAgent:
         self.session.safe_mode = bool(enabled)
         save_config(self.cfg)
 
-    def set_voice_prefs(self, gender: str, tone: str) -> Tuple[str, str, str]:
-        ng, nt, nv = self.voice.set_voice_prefs(gender, tone)
+    def set_voice_prefs(self, gender: str, tone: str, voice_lang: Optional[str] = None) -> Tuple[str, str, str]:
+        ng, nt, nv = self.voice.set_voice_prefs(gender, tone, voice_lang)
         self.cfg["tts_gender"] = ng
         self.cfg["tts_tone"] = nt
         self.cfg["tts_voice"] = nv
+        self.cfg["voice_lang"] = self.voice.voice_lang
+        self.session.voice_lang = self.voice.voice_lang
         save_config(self.cfg)
         return ng, nt, nv
 
@@ -968,14 +979,16 @@ class HostAgent:
                             "pin_hash": hash_pin(self.device_id, self.pin),
                             "e2ee": self.e2ee_enabled,
                             "version": self.app_version,
+                            "os": "macos" if sys.platform == "darwin" else ("windows" if os.name == "nt" else "linux"),
                             "state": {} if self.e2ee_enabled else self.state_payload(),
                         }
                         if self.host_secret:
                             reg_payload["host_secret_hash"] = hash_host_secret(self.device_id, self.host_secret)
                         await asyncio.wait_for(ws.send_str(json.dumps(reg_payload)), timeout=8.0)
 
-                        # App-level 12s JSON ping -> instant Cloudflare edge pong; detects silent Wi-Fi drops fast!
+                        # App-level 12s JSON ping -> instant Cloudflare edge pong; also sends 5-min presence heartbeat!
                         async def _keepalive_loop():
+                            tick = 0
                             try:
                                 while not self._stop_evt.is_set() and not ws.closed:
                                     await asyncio.sleep(12.0)
@@ -985,10 +998,13 @@ class HostAgent:
                                         print("[HostAgent] Relay silent >26s — forcing fresh reconnect")
                                         await ws.close()
                                         break
+                                    tick += 1
                                     async with self._ws_send_lock:
                                         if ws.closed:
                                             break
                                         await asyncio.wait_for(ws.send_str('{"type":"ping"}'), timeout=6.0)
+                                        if tick % 25 == 0:
+                                            await asyncio.wait_for(ws.send_str('{"type":"heartbeat"}'), timeout=6.0)
                             except asyncio.CancelledError:
                                 pass
                             except Exception:

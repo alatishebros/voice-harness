@@ -21,6 +21,8 @@
   };
   let voiceGender = localStorage.getItem("vh_voice_gender") === "male" ? "male" : "female";
   let voiceTone = localStorage.getItem("vh_voice_tone") === "upbeat" ? "upbeat" : "calm";
+  let voiceLang = localStorage.getItem("vh_voice_lang") || "en-US";
+  let historySearchQuery = "";
   // No-teleprompt Signals & Pretexts view by default; toggleable to Delayed Deep-Correct Teleprompt in Settings
   let showTeleprompt = localStorage.getItem("vh_teleprompt") === "live";
   let processingModeActive = false;
@@ -831,7 +833,7 @@
   }
 
   // Buzz-word regexes — NEVER logged into transcript text or shown on screen
-  const ABORT_CMD_RE = /(?:^|[\s,;.!?-]+)(cancel(?:\s+cancel)+|stop(?:\s+stop)+|stop everything|stop all|cancel everything|cancel the request|cancel this request|cancel request|cancel this|cancel all|cancel|abort|stand down)[\s,.!?]*$/i;
+  const ABORT_CMD_RE = /(?:^|[\s,;.!?-]+)(cancel(?:\s+cancel)+|stop(?:\s+stop)+|stop everything|stop all|cancel everything|cancel the request|cancel this request|cancel request|cancel this|cancel all|cancel|abort|stand down|annuler|cancelar|abbrechen)[\s,.!?]*$/i;
   const CONTINUE_CMD_RE = /(?:^|[\s,;.!?-]+)(ok(?:ay)?\s+continue|ok(?:ay)?\s+keep\s+going|continue|keep\s+going|resume|go\s+on|carry\s+on)[\s,.!?]*$/i;
   const CLEAR_CMD_RE = /(?:^|[\s,;.!?-]+)(no\s+delete\s+all|delete\s+everything|delete\s+all|let'?s\s+start\s+again|lets\s+start\s+again|let'?s\s+restart|lets\s+restart|clear\s+everything|clear\s+all|erase\s+everything|wipe\s+everything|clear\s+that|start\s+over|reset)[\s,.!?]*$/i;
   const HOLD_EMPHATIC_RE = /(?:^|[\s,;.!?-]+)(wait\s+don'?t\s+send\s+yet|no\s+don'?t\s+send\s+yet|don'?t\s+send\s+yet|no\s+don'?t\s+send|wait\s+don'?t\s+send|hold\s+on\s+don'?t\s+send|don'?t\s+send|no\s+i\s+mean|i\s+mean|wrong\s+word|wrong(?:\s+wrong)+|wait wait wait|wait wait|wait a second|wait a sec|hold on|hold up|hold everything|no no no|no no|oh wait|oh no|oh stop|mistake(?:\s+mistake)+|error(?:\s+error)+)[\s,.!?]*$/i;
@@ -847,7 +849,7 @@
   const BARE_BACK_RE = /^(?:no\s+)?(?:go\s+)?back[\s,.!?]*$/i;
   const REPLACE_CMD_RE = /(?:^|[\s,;.!?-]+)(?:correct|change|replace)\s+(?:(?:the|this|that)\s+word\s+)?(.+?)\s+(?:to|with|into)\s+(.+?)[\s,.!?]*$/i;
   // Walkie-talkie & instant send commands ("go", "send", "send it", "run it", "go ahead", etc.)
-  const SIGN_OFF_RE = /(?:^|[\s,;.!?-]+)(over and out|roger that|copy that|go ahead|go do it|that'?s all|that is all|that'?s it|that is it|run it|send it|process it|process that|submit it|execute it|send|go)[\s,.!?]*$/i;
+  const SIGN_OFF_RE = /(?:^|[\s,;.!?-]+)(over and out|roger that|copy that|go ahead|go do it|that'?s all|that is all|that'?s it|that is it|run it|send it|process it|process that|submit it|execute it|send|go|enviar|envoyer|senden)[\s,.!?]*$/i;
 
   // Thinking-filler & incomplete-thought patience (distinct from buzz words like "stop" / "i mean")
   const THINKING_FILLER_RE = /(?:^|[\s,;.!?-]+)(?:h+m+|u+m+|u+h+|e+r+|a+h+|let me think|let'?s see|one sec|one second|give me a sec|well|actually|basically|you know|um+ like|so+|like)[\s,.!?]*$/i;
@@ -1884,7 +1886,7 @@
     if (!SR) return;
     try {
       const rec = new SR();
-      rec.lang = "en-US";
+      rec.lang = voiceLang === "yo-NG" ? "en-NG" : (voiceLang || "en-US");
       // On iOS Safari, continuous=true causes silent zombie recognition after 1 utterance; non-continuous auto-restarts cleanly
       rec.continuous = !IS_IOS;
       rec.interimResults = true;
@@ -2619,6 +2621,25 @@
     }
   }
 
+  function extractHistorySnippet(arch, qLower) {
+    const turns = arch.turns || [];
+    for (const t of turns) {
+      for (const [label, raw] of [["You", t.prompt], ["Reply", t.summary], ["Log", t.raw_output]]) {
+        const text = String(raw || "");
+        if (!text) continue;
+        const idx = text.toLowerCase().indexOf(qLower);
+        if (idx >= 0) {
+          const start = Math.max(0, idx - 32);
+          const end = Math.min(text.length, idx + qLower.length + 56);
+          const prefix = start > 0 ? "…" : "";
+          const suffix = end < text.length ? "…" : "";
+          return `${label}: ${prefix}${text.slice(start, end).replace(/\s+/g, " ").trim()}${suffix}`;
+        }
+      }
+    }
+    return "";
+  }
+
   function renderHistoryModal() {
     const archives = state?.archives || [];
     const listEl = $("history-list");
@@ -2627,12 +2648,14 @@
     const clearAllBtn = $("btn-clear-archives");
     const titleEl = $("history-title");
     const subEl = $("history-sub");
+    const searchWrap = $("history-search-wrap");
 
     if (activeArchiveId) {
       const arch = archives.find((a) => a.id === activeArchiveId);
       if (!arch) {
         activeArchiveId = null;
       } else {
+        if (searchWrap) searchWrap.classList.add("hidden");
         listEl.classList.add("hidden");
         detailEl.classList.remove("hidden");
         backBtn.classList.remove("hidden");
@@ -2683,29 +2706,52 @@
       }
     }
 
+    if (searchWrap) searchWrap.classList.toggle("hidden", archives.length === 0);
     listEl.classList.remove("hidden");
     detailEl.classList.add("hidden");
     backBtn.classList.add("hidden");
     clearAllBtn.classList.toggle("hidden", archives.length === 0);
     titleEl.textContent = "History";
-    subEl.textContent = archives.length
-      ? `${archives.length} archived session${archives.length === 1 ? "" : "s"}`
-      : "Archived Voice sessions";
+
+    const q = (historySearchQuery || "").trim().toLowerCase();
+    const filtered = q
+      ? archives.filter((arch) => {
+          if (String(arch.title || "").toLowerCase().includes(q)) return true;
+          return (arch.turns || []).some((t) =>
+            String(t.prompt || "").toLowerCase().includes(q) ||
+            String(t.summary || "").toLowerCase().includes(q) ||
+            String(t.raw_output || "").toLowerCase().includes(q)
+          );
+        })
+      : archives;
+
+    subEl.textContent = q
+      ? `${filtered.length} of ${archives.length} matching session${filtered.length === 1 ? "" : "s"}`
+      : archives.length
+        ? `${archives.length} archived session${archives.length === 1 ? "" : "s"}`
+        : "Archived Voice sessions";
 
     if (!archives.length) {
       listEl.innerHTML = '<div class="history-empty">No archived conversations yet.<br>Completed chats appear here when you start a new session or go idle.</div>';
       return;
     }
 
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="history-empty">No conversations or logs match “${escapeHtml(historySearchQuery.trim())}”.</div>`;
+      return;
+    }
+
     listEl.innerHTML = "";
-    archives.forEach((arch) => {
+    filtered.forEach((arch) => {
       const row = document.createElement("div");
       row.className = "history-row";
       const turnCount = (arch.turns || []).length;
+      const snippet = q ? extractHistorySnippet(arch, q) : "";
       row.innerHTML = `
         <div class="history-row-main">
           <div class="history-row-title">${escapeHtml(arch.title || "Voice session")}</div>
           <div class="history-row-meta">${turnCount} turn${turnCount === 1 ? "" : "s"} · ${escapeHtml(formatRelativeTime(arch.ts))}</div>
+          ${snippet ? `<div class="history-match-snippet">${escapeHtml(snippet)}</div>` : ""}
         </div>
         <button class="saved-del" title="Delete session" aria-label="Delete session" type="button">${SVG.close}</button>
       `;
@@ -2799,6 +2845,13 @@
       const prefix = st.device_name ? `${st.device_name} · ` : "";
       workspaceSub.textContent = prefix + shortPath(st.workspace);
     }
+    const wsQuickLabel = $("ws-quick-label");
+    if (wsQuickLabel) {
+      const wsBase = String(st.workspace || "").replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() || "Folder";
+      wsQuickLabel.textContent = wsBase;
+      const wsQuickBtn = $("btn-workspace-quick");
+      if (wsQuickBtn && st.workspace) wsQuickBtn.title = `PC Workspace: ${st.workspace}`;
+    }
     if (st.agent_name) {
       const cleanedName = String(st.agent_name).trim();
       userProfile.agent_name = !cleanedName || cleanedName.toLowerCase() === "big mic" ? "Mic" : cleanedName;
@@ -2819,6 +2872,10 @@
     if (st.tts_tone === "calm" || st.tts_tone === "upbeat") {
       voiceTone = st.tts_tone;
       localStorage.setItem("vh_voice_tone", voiceTone);
+    }
+    if (typeof st.voice_lang === "string" && st.voice_lang.trim()) {
+      voiceLang = st.voice_lang.trim();
+      localStorage.setItem("vh_voice_lang", voiceLang);
     }
     syncVoiceSettingsUi();
     // Keep Home screen suggestions rotating & non-clickable (never overwrite with clickable legacy chips!)
@@ -2899,6 +2956,8 @@
     $("btn-voice-male")?.classList.toggle("active", voiceGender === "male");
     $("btn-tone-calm")?.classList.toggle("active", voiceTone !== "upbeat");
     $("btn-tone-upbeat")?.classList.toggle("active", voiceTone === "upbeat");
+    const langSel = $("voice-lang-select");
+    if (langSel && langSel.value !== voiceLang) langSel.value = voiceLang;
     $("btn-teleprompt-clean")?.classList.toggle("active", !showTeleprompt);
     $("btn-teleprompt-live")?.classList.toggle("active", showTeleprompt);
   }
@@ -4335,7 +4394,7 @@
     if (!SR) return;
     try {
       previewRec = new SR();
-      previewRec.lang = "en-US";
+      previewRec.lang = voiceLang === "yo-NG" ? "en-NG" : (voiceLang || "en-US");
       previewRec.continuous = true;
       previewRec.interimResults = true;
       let finalBuf = "";
@@ -4969,8 +5028,9 @@
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    // Direct MediaRecorder fallback ONLY if browser has no Web Speech API at all
-    if (!SR) {
+    // Direct MediaRecorder fallback if browser lacks Web Speech API OR user chose Yoruba (yo-NG),
+    // which browser SpeechRecognition does not support natively (routed to Gemini AI transcription).
+    if (!SR || voiceLang === "yo-NG") {
       setRecordingUi(true);
       syncWakeLock();
       openVoiceStage(stageLabel, stagePlaceholder);
@@ -5140,7 +5200,7 @@
       if (!recording || voiceCancelled || voiceSubmitted) return;
       releaseAudioOutputForMic();
       const rec = new SR();
-      rec.lang = "en-US";
+      rec.lang = voiceLang || "en-US";
       rec.continuous = true;
       rec.interimResults = true;
       lastSrResultLen = 0;
@@ -5416,9 +5476,18 @@
   $("btn-history").onclick = () => {
     setMenuOpen(false);
     activeArchiveId = null;
+    historySearchQuery = "";
+    const hs = $("history-search");
+    if (hs) hs.value = "";
     renderHistoryModal();
     $("history-modal").classList.remove("hidden");
   };
+  if ($("history-search")) {
+    $("history-search").addEventListener("input", (e) => {
+      historySearchQuery = e.target.value || "";
+      renderHistoryModal();
+    });
+  }
   $("btn-history-back").onclick = () => {
     activeArchiveId = null;
     renderHistoryModal();
@@ -5549,29 +5618,41 @@
     if (focusWorkspace) setTimeout(() => $("workspace-input")?.focus(), 60);
   }
   $("btn-settings").onclick = () => openSettingsModal(false);
+  if ($("btn-workspace-quick")) $("btn-workspace-quick").onclick = () => openSettingsModal(true);
   if (workspaceSub) workspaceSub.onclick = () => openSettingsModal(true);
   $("btn-close-settings").onclick = () => {
     $("settings-modal").classList.add("hidden");
     syncWakeListener();
   };
 
-  async function setWebVoicePrefs(nextGender, nextTone) {
+  async function setWebVoicePrefs(nextGender, nextTone, nextLang = voiceLang) {
     voiceGender = nextGender === "male" ? "male" : "female";
     voiceTone = nextTone === "upbeat" ? "upbeat" : "calm";
+    voiceLang = String(nextLang || "en-US").trim() || "en-US";
     localStorage.setItem("vh_voice_gender", voiceGender);
     localStorage.setItem("vh_voice_tone", voiceTone);
+    localStorage.setItem("vh_voice_lang", voiceLang);
     syncVoiceSettingsUi();
     if (mode === "relay") {
-      relaySend({ type: "update_profile", tts_gender: voiceGender, tts_tone: voiceTone }).catch(() => {});
+      relaySend({ type: "update_profile", tts_gender: voiceGender, tts_tone: voiceTone, voice_lang: voiceLang }).catch(() => {});
+    } else {
+      api("/api/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voice_lang: voiceLang }),
+      }).catch(() => {});
     }
     // Warm up the cached Gemini HD voice bank for the newly selected voice/tone!
     ensureGeminiVoiceBank(false);
-    showVoiceStatus(`Voice: ${voiceGender === "male" ? "Male" : "Female"} · ${voiceTone === "upbeat" ? "Upbeat" : "Calm"}`, 1600);
+    const langSel = $("voice-lang-select");
+    const langLabel = langSel?.selectedOptions?.[0]?.textContent || voiceLang;
+    showVoiceStatus(`Voice: ${voiceGender === "male" ? "Male" : "Female"} · ${voiceTone === "upbeat" ? "Upbeat" : "Calm"} · ${langLabel}`, 1800);
   }
-  if ($("btn-voice-female")) $("btn-voice-female").onclick = () => setWebVoicePrefs("female", voiceTone);
-  if ($("btn-voice-male")) $("btn-voice-male").onclick = () => setWebVoicePrefs("male", voiceTone);
-  if ($("btn-tone-calm")) $("btn-tone-calm").onclick = () => setWebVoicePrefs(voiceGender, "calm");
-  if ($("btn-tone-upbeat")) $("btn-tone-upbeat").onclick = () => setWebVoicePrefs(voiceGender, "upbeat");
+  if ($("btn-voice-female")) $("btn-voice-female").onclick = () => setWebVoicePrefs("female", voiceTone, voiceLang);
+  if ($("btn-voice-male")) $("btn-voice-male").onclick = () => setWebVoicePrefs("male", voiceTone, voiceLang);
+  if ($("btn-tone-calm")) $("btn-tone-calm").onclick = () => setWebVoicePrefs(voiceGender, "calm", voiceLang);
+  if ($("btn-tone-upbeat")) $("btn-tone-upbeat").onclick = () => setWebVoicePrefs(voiceGender, "upbeat", voiceLang);
+  if ($("voice-lang-select")) $("voice-lang-select").onchange = (e) => setWebVoicePrefs(voiceGender, voiceTone, e.target.value);
   if ($("btn-teleprompt-clean")) {
     $("btn-teleprompt-clean").onclick = () => {
       showTeleprompt = false;
@@ -5627,6 +5708,7 @@
         wake_words: nextWake,
         tts_gender: voiceGender,
         tts_tone: voiceTone,
+        voice_lang: voiceLang,
       });
       if (w && w.trim()) await relaySend({ type: "select", workspace: w });
       $("settings-modal").classList.add("hidden");

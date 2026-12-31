@@ -42,6 +42,7 @@ import {
   HistoryModal,
   InspectorModal,
   SettingsModal,
+  WorkspaceQuickModal,
 } from "./src/components/Overlays";
 import { QrScannerModal } from "./src/components/QrScannerModal";
 import { TurnCard } from "./src/components/TurnCard";
@@ -158,6 +159,7 @@ function VoiceHarnessScreen() {
   const [controlsOpen, setControlsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [inspector, setInspector] = useState<{
     visible: boolean;
     title: string;
@@ -471,11 +473,15 @@ function VoiceHarnessScreen() {
       srModeRef.current = "wake";
       setWakeArmed(true);
       const { matchers } = getWakeMatchers(settingsRef.current.agentName, settingsRef.current.wakeWords);
+      const wakeLang =
+        (settingsRef.current.voiceLang || "en-US") === "yo-NG"
+          ? "en-NG"
+          : settingsRef.current.voiceLang || "en-US";
 
       if (Platform.OS === "ios") {
         // Keep proven working iOS continuous wake path untouched!
         ExpoSpeechRecognitionModule.start({
-          lang: "en-US",
+          lang: wakeLang,
           interimResults: true,
           continuous: true,
           addsPunctuation: false,
@@ -484,9 +490,9 @@ function VoiceHarnessScreen() {
         });
       } else {
         // Android: prefer silent on-device recognizer (zero chimes!), else mute restart chime & extend window
-        if (androidOfflineReadyRef.current) {
+        if (androidOfflineReadyRef.current && wakeLang.startsWith("en")) {
           ExpoSpeechRecognitionModule.start({
-            lang: "en-US",
+            lang: wakeLang,
             interimResults: true,
             continuous: true,
             requiresOnDeviceRecognition: true,
@@ -498,7 +504,7 @@ function VoiceHarnessScreen() {
         } else {
           VhNative.setAndroidRecognizerBeepMuted(true);
           ExpoSpeechRecognitionModule.start({
-            lang: "en-US",
+            lang: wakeLang,
             interimResults: true,
             continuous: false,
             addsPunctuation: false,
@@ -988,7 +994,8 @@ function VoiceHarnessScreen() {
       finalBufRef.current = opts?.seedText ? quickLocalCorrect(opts.seedText) : "";
       interimBufRef.current = "";
 
-      if (isNativeSrSupported()) {
+      const activeLang = settingsRef.current.voiceLang || "en-US";
+      if (isNativeSrSupported() && activeLang !== "yo-NG") {
         usingFallbackAudioRef.current = false;
         const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
         if (!perm.granted) {
@@ -1019,9 +1026,10 @@ function VoiceHarnessScreen() {
         haptics.orbStart();
 
         try {
-          const useAndroidOnDevice = Platform.OS === "android" && androidOfflineReadyRef.current;
+          const useAndroidOnDevice =
+            Platform.OS === "android" && androidOfflineReadyRef.current && activeLang.startsWith("en");
           ExpoSpeechRecognitionModule.start({
-            lang: "en-US",
+            lang: activeLang,
             interimResults: true,
             continuous: true,
             addsPunctuation: true,
@@ -1477,7 +1485,7 @@ function VoiceHarnessScreen() {
           if (srModeRef.current === "command" && !voiceSentRef.current) {
             try {
               ExpoSpeechRecognitionModule.start({
-                lang: "en-US",
+                lang: settingsRef.current.voiceLang || "en-US",
                 interimResults: true,
                 continuous: true,
                 addsPunctuation: true,
@@ -1519,7 +1527,7 @@ function VoiceHarnessScreen() {
         if (srModeRef.current === "command" && !voiceSentRef.current && !voiceCancelledRef.current) {
           try {
             ExpoSpeechRecognitionModule.start({
-              lang: "en-US",
+              lang: settingsRef.current.voiceLang || "en-US",
               interimResults: true,
               continuous: true,
               addsPunctuation: true,
@@ -1554,6 +1562,10 @@ function VoiceHarnessScreen() {
         next.voiceTone = st.tts_tone;
         changed = true;
       }
+    }
+    if (typeof st.voice_lang === "string" && st.voice_lang.trim() && st.voice_lang.trim() !== (cur.voiceLang || "en-US")) {
+      next.voiceLang = st.voice_lang.trim();
+      changed = true;
     }
     if (typeof st.agent_name === "string" && st.agent_name.trim() && st.agent_name.trim() !== cur.agentName) {
       next.agentName = st.agent_name.trim();
@@ -2496,6 +2508,19 @@ function VoiceHarnessScreen() {
         )}
 
         <View style={styles.topRight}>
+          <Pressable
+            style={styles.wsTopPill}
+            onPress={() => {
+              haptics.tap();
+              setWorkspaceOpen(true);
+            }}
+            accessibilityLabel="Switch PC workspace folder"
+          >
+            <Ionicons name="folder-outline" size={14} color={COLORS.accent} />
+            <Text style={styles.wsTopText} numberOfLines={1}>
+              {((hostState?.workspace || "").replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop()) || "Folder"}
+            </Text>
+          </Pressable>
           {turns.length > 0 && !busy && (
             <Pressable
               style={styles.newPill}
@@ -2950,6 +2975,7 @@ function VoiceHarnessScreen() {
             wake_words: wakeWords,
             tts_gender: nextSettings.voiceGender || "female",
             tts_tone: nextSettings.voiceTone || "calm",
+            voice_lang: nextSettings.voiceLang || "en-US",
           });
           if (workspace) {
             clientRef.current?.send({ type: "select", workspace });
@@ -2959,11 +2985,16 @@ function VoiceHarnessScreen() {
         onUpdateSettings={(next) => {
           const prev = settingsRef.current;
           updateSettingsPersist(next);
-          if (next.voiceGender !== prev.voiceGender || next.voiceTone !== prev.voiceTone) {
+          if (
+            next.voiceGender !== prev.voiceGender ||
+            next.voiceTone !== prev.voiceTone ||
+            (next.voiceLang || "en-US") !== (prev.voiceLang || "en-US")
+          ) {
             clientRef.current?.send({
               type: "update_profile",
               tts_gender: next.voiceGender || "female",
               tts_tone: next.voiceTone || "calm",
+              voice_lang: next.voiceLang || "en-US",
             });
           }
         }}
@@ -2991,6 +3022,17 @@ function VoiceHarnessScreen() {
               : `Hello. I'm ${agentName}, connected to your PC and ready whenever you are.`;
           settingsRef.current = { ...settingsRef.current, voiceGender: gender, voiceTone: tone };
           speakReply(sample, false);
+        }}
+      />
+
+      <WorkspaceQuickModal
+        visible={workspaceOpen}
+        workspace={hostState?.workspace || ""}
+        onClose={() => setWorkspaceOpen(false)}
+        onApply={(nextWs) => {
+          clientRef.current?.send({ type: "select", workspace: nextWs });
+          const base = nextWs.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() || nextWs;
+          flashToast(`Workspace: ${base}`, 1800);
         }}
       />
 
@@ -3073,6 +3115,24 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontSize: 12.5,
     fontWeight: "600",
+  },
+  wsTopPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    maxWidth: 112,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surface2,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  wsTopText: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: "600",
+    maxWidth: 74,
   },
   qrTopBtn: {
     width: 34,

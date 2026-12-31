@@ -66,6 +66,7 @@ export interface HostState {
   tts_voice?: string;
   tts_gender?: "female" | "male";
   tts_tone?: "calm" | "upbeat";
+  voice_lang?: string;
   agent_name?: string;
   user_name?: string;
   wake_words?: string;
@@ -88,6 +89,7 @@ export interface AppSettings {
   relayUrl: string;
   voiceGender: "female" | "male";
   voiceTone: "calm" | "upbeat";
+  voiceLang?: string;
   agentName: string;
   userName: string;
   wakeWords: string;

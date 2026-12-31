@@ -3,7 +3,7 @@
     "name": "Voice Harness",
     "slug": "voice-harness",
     "scheme": "voiceharness",
-    "version": "1.0.6",
+    "version": "1.0.7",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -16,7 +16,7 @@
     },
     "ios": {
       "bundleIdentifier": "app.voiceharness.mobile",
-      "buildNumber": "7",
+      "buildNumber": "8",
       "supportsTablet": true,
       "backgroundColor": "#000000",
       "associatedDomains": [
@@ -36,7 +36,7 @@
     },
     "android": {
       "package": "app.voiceharness.mobile",
-      "versionCode": 8,
+      "versionCode": 9,
       "backgroundColor": "#000000",
       "adaptiveIcon": {
         "backgroundColor": "#000000",
