@@ -96,7 +96,7 @@ if os.name == "nt":
 else:
     winreg = None  # type: ignore
 
-APP_VERSION = "1.1.6"
+APP_VERSION = "1.1.7"
 WINDOW_TITLE = "Voice Harness Desktop App"
 UPDATE_MANIFEST_URL = "https://voiceharness.ai/api/host-version"
 APP_DIR = DATA_DIR
@@ -494,7 +494,7 @@ def _pick_folder_native(initial_dir: str) -> str:
 
 class VoiceHarnessDesktopApp:
     def __init__(self) -> None:
-        load_dotenv_file(APP_DIR / ".env")
+        load_dotenv_file(APP_DIR)
         self.cfg = load_config()
         if str(self.cfg.get("agent_name") or "").strip().lower() == "big mic":
             self.cfg["agent_name"] = "Mic"

@@ -13,7 +13,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Voice Harness" />
   <meta property="og:title" content="Voice Harness — Control Your Mac or PC by Voice from Your Phone" />
-  <meta property="og:description" content="Open-source, end-to-end encrypted voice companion for Antigravity, Claude Code, Blender, and desktop workflows. Live on the Apple App Store, macOS, Windows, and Web." />
+  <meta property="og:description" content="Open-source, end-to-end encrypted voice companion for Antigravity, Claude Code, Blender, and desktop workflows. Live on the Apple App Store, Microsoft Store, macOS, and Web." />
   <meta property="og:url" content="https://voiceharness.ai/" />
   <meta property="og:image" content="https://voiceharness.ai/og-image.jpg" />
   <meta property="og:image:width" content="1200" />
@@ -41,7 +41,9 @@
         "sameAs": [
           "https://apps.apple.com/us/app/mic-by-voice-harness/id6852543895",
           "https://github.com/alatishebros/voice-harness",
-          "https://x.com/VoiceHarnessApp"
+          "https://x.com/VoiceHarnessApp",
+          "https://www.youtube.com/@VoiceHarnessApp",
+          "https://dev.to/voiceharness"
         ]
       },
       {
@@ -400,6 +402,13 @@
     }
     .pill.em { border-color: rgba(52, 211, 153, 0.35); color: var(--accent); }
 
+    .faq-list { display: flex; flex-direction: column; gap: 10px; max-width: 780px; margin: 0 auto; }
+    .faq-item { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 16px 20px; }
+    .faq-item summary { cursor: pointer; list-style: none; font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .faq-item summary::-webkit-details-marker { display: none; }
+    .faq-item summary::after { content: "+"; color: var(--accent); font-size: 18px; font-weight: 400; flex-shrink: 0; }
+    .faq-item[open] summary::after { content: "−"; }
+    .faq-item p { margin-top: 10px; font-size: 13.8px; color: var(--muted); line-height: 1.62; }
     .cta-box {
       margin: 28px 0 70px;
       background: linear-gradient(180deg, rgba(16, 16, 20, 0.95), rgba(9, 9, 11, 0.98));
@@ -407,45 +416,6 @@
       border-radius: 26px;
       padding: 42px 26px;
       text-align: center;
-    }
-    .faq-list {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      max-width: 780px;
-      margin: 0 auto;
-    }
-    .faq-item {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 16px 20px;
-    }
-    .faq-item summary {
-      cursor: pointer;
-      list-style: none;
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .faq-item summary::-webkit-details-marker { display: none; }
-    .faq-item summary::after {
-      content: "+";
-      color: var(--accent);
-      font-size: 18px;
-      font-weight: 400;
-      flex-shrink: 0;
-    }
-    .faq-item[open] summary::after { content: "−"; }
-    .faq-item p {
-      margin-top: 10px;
-      font-size: 13.8px;
-      color: var(--muted);
-      line-height: 1.62;
     }
     .cta-box h2 {
       font-size: clamp(24px, 4vw, 32px);
@@ -508,7 +478,8 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-1.15 1.85-1 2.96 1.07.08 2.16-.52 2.82-1.33z"/></svg>
           Download on the App Store
         </a>
-        <a class="btn btn-primary" href="/download">Download Desktop Host</a>
+        <a class="btn btn-primary" href="https://apps.microsoft.com/detail/9P2NM0M5PDWX" target="_blank" rel="noopener"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="margin-right:6px;vertical-align:-2px"><path d="M2 3h9.5v9.5H2V3zm10.5 0H22v9.5h-9.5V3zM2 13.5h9.5V23H2v-9.5zm10.5 0H22V23h-9.5v-9.5z"/></svg>Get it on Microsoft Store</a>
+        <a class="btn btn-ghost" href="/download">macOS &amp; All Downloads</a>
         <a class="btn btn-ghost" href="https://mic.voiceharness.ai">Android / Web Mic →</a>
       </div>
       <div class="orb-showcase">
@@ -594,7 +565,7 @@
         </details>
         <details class="faq-item">
           <summary>How do I control Claude Code, Antigravity, or Blender from my phone?</summary>
-          <p>Install the Voice Harness Desktop Host on macOS (Apple Verified &amp; Notarized) or Windows, plug in your own AI API key, and scan the pairing QR code with Mic by Voice Harness. Say <em>"Hey Mic"</em> or tap the voice orb to launch apps, check running builds, steer CLI harnesses, or grab a live landscape desktop screenshot.</p>
+          <p>Install the Voice Harness Desktop Host on macOS (Apple Verified &amp; Notarized) or Windows (Microsoft Store Verified), plug in your own AI API key, and scan the pairing QR code with Mic by Voice Harness. Say <em>"Hey Mic"</em> or tap the voice orb to launch apps, check running builds, steer CLI harnesses, or grab a live landscape desktop screenshot.</p>
         </details>
         <details class="faq-item">
           <summary>Is Voice Harness free and open source?</summary>
@@ -612,7 +583,8 @@
       <p>Install the lightweight desktop host on your Mac or Windows PC, then pair with Mic by Voice Harness on iOS (Google Play coming soon).</p>
       <div class="hero-ctas" style="margin-bottom:0">
         <a class="btn btn-accent" href="https://apps.apple.com/us/app/mic-by-voice-harness/id6852543895" target="_blank" rel="noopener">Download on the App Store</a>
-        <a class="btn btn-primary" href="/download">Download Desktop Host</a>
+        <a class="btn btn-primary" href="https://apps.microsoft.com/detail/9P2NM0M5PDWX" target="_blank" rel="noopener">Get it on Microsoft Store</a>
+        <a class="btn btn-ghost" href="/download">macOS &amp; All Downloads</a>
         <a class="btn btn-ghost" href="https://mic.voiceharness.ai">Android / Web Mic →</a>
       </div>
     </section>
@@ -623,6 +595,7 @@
       <span>© 2026 Voice Harness · Zero-Knowledge Edge Relay</span>
       <div class="foot-links">
         <a href="https://apps.apple.com/us/app/mic-by-voice-harness/id6852543895" target="_blank" rel="noopener">App Store (iOS)</a>
+        <a href="https://apps.microsoft.com/detail/9P2NM0M5PDWX" target="_blank" rel="noopener">Microsoft Store (Windows)</a>
         <a href="https://mic.voiceharness.ai">Web Mic</a>
         <a href="/download">Download</a>
         <a href="https://github.com/alatishebros/voice-harness" target="_blank" rel="noopener">Open Source (GitHub)</a>

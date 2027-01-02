@@ -1,21 +1,22 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+datas = [('assets/voiceharness.ico', 'assets'), ('assets/voiceharness.png', 'assets'), ('desktop_ui', 'desktop_ui')]
+datas += collect_data_files('certifi')
+hiddenimports = ['pystray._win32', 'cryptography', 'qrcode', 'providers', 'e2ee', 'voice_engine', 'edge_tts', 'desktop_gui', 'adapters', 'server', 'host_agent']
+hiddenimports += collect_submodules('edge_tts')
+
 
 a = Analysis(
     ['host_gui.py'],
     pathex=[],
     binaries=[],
-    datas=[('assets/voiceharness.ico', 'assets'), ('assets/voiceharness.png', 'assets'), ('build/desktop_ui_min', 'desktop_ui')],
-    hiddenimports=[
-        'pystray._win32',
-        'cryptography',
-        'qrcode',
-        'providers',
-        'e2ee',
-    ],
+    datas=datas,
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['tkinter', 'webview', 'pythonnet', 'clr_loader'],
+    excludes=['tkinter', 'webview'],
     noarchive=False,
     optimize=0,
 )

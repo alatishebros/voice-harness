@@ -22,10 +22,7 @@
   let voiceGender = localStorage.getItem("vh_voice_gender") === "male" ? "male" : "female";
   let voiceTone = localStorage.getItem("vh_voice_tone") === "upbeat" ? "upbeat" : "calm";
   let voiceLang = localStorage.getItem("vh_voice_lang") || "en-US";
-  let srForceEn = false;
   let historySearchQuery = "";
-  const safeWakeLang = (l) => (!l || l === "en-NG" || l === "yo-NG" || String(l).startsWith("en")) ? "en-US" : l;
-  const safeSrLang = (l) => (srForceEn || !l || l === "en-NG" || l === "yo-NG") ? "en-US" : l;
   // No-teleprompt Signals & Pretexts view by default; toggleable to Delayed Deep-Correct Teleprompt in Settings
   let showTeleprompt = localStorage.getItem("vh_teleprompt") === "live";
   let processingModeActive = false;
@@ -77,13 +74,31 @@
   let lastSrStopTs = 0;
   let lastAudioStopAt = 0;
   let lastSrResultLen = 0;
+  let lastRawSlotIdx = -1;
+  let lastRawSlotLen = 0;
+  let wakeRecHeardResult = false;
+  let iosInterimCmdTimer = null;
+  let pendingStopSafetyTimer = null;
   let needsIosMicPrime = false;
   let sharedAudioCtx = null;
   let activeAudioSource = null;
   let audioPlaybackGen = 0;
   const spokenTurnIds = new Set();
+  let pendingReplySpeechTimer = null;
+  let pendingReplySpeechTurnId = "";
   const IS_IOS = /iPad|iPhone|iPod/i.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const IS_ANDROID = /Android/i.test(navigator.userAgent || "");
+  const APP_BUILD = "v75";
+  let lastSrDiag = "idle";
+
+  function recordSrDiag(tag) {
+    lastSrDiag = `${tag}@${new Date().toLocaleTimeString([], { hour12: false, minute: "2-digit", second: "2-digit" })}`;
+    const el = $("vh-voice-diag");
+    if (el) {
+      const acState = sharedAudioCtx ? sharedAudioCtx.state : "none";
+      el.textContent = `${APP_BUILD} · ${IS_IOS ? "iOS" : (IS_ANDROID ? "Android" : "Web")} · SR:${lastSrDiag} · AC:${acState} · wake:${wakeRec ? "on" : "off"} · cmd:${speechRec ? "on" : "off"}`;
+    }
+  }
 
   function getClientUid() {
     try {
@@ -98,12 +113,12 @@
     }
   }
 
-  // Clean-exit helper: abort() immediately frees Android's native SpeechRecognizer binding for back-to-back taps;
-  // on iOS Safari, redundant start() right before stop() flushes Safari's internal mic state.
+  // Clean-exit helper: abort() immediately frees Android/desktop SpeechRecognizer for back-to-back taps;
+  // on iOS Safari, stop() cleanly flushes SFSpeechAudioBufferRecognitionRequest.endAudio() without
+  // starting a spurious session or locking SFSpeechRecognizer for 60s.
   function safeStopRec(rec) {
     if (!rec) return;
     lastSrStopTs = Date.now();
-    needsIosMicPrime = true;
     try {
       rec.onstart = null;
       rec.onaudiostart = null;
@@ -112,7 +127,6 @@
       rec.onerror = null;
       rec.onend = null;
       if (IS_IOS) {
-        try { rec.start(); } catch (_) {}
         rec.stop();
       } else if (typeof rec.abort === "function") {
         rec.abort();
@@ -124,10 +138,15 @@
     }
   }
 
-  // Synchronously release audio playback focus before binding the microphone (fixes back-to-back silent SR on mobile)
+  // Synchronously release audio playback focus before binding the microphone.
+  // On iOS Safari, NEVER suspend or close sharedAudioCtx: keeping the gesture-unlocked WebAudio
+  // context running allows async WebSocket TTS replies to play via AudioBufferSourceNode without
+  // ever falling back to HTML5 <audio> (which locks iOS AVAudioSession out of recording).
   function releaseAudioOutputForMic() {
     try {
-      if (sharedAudioCtx && sharedAudioCtx.state === "running") {
+      // Keep the gesture-unlocked context alive on iOS and Android so the ack/reply
+      // can start after SpeechRecognition without needing a second tap.
+      if (!IS_IOS && !IS_ANDROID && sharedAudioCtx && sharedAudioCtx.state === "running") {
         sharedAudioCtx.suspend().catch(() => {});
       }
     } catch (_) {}
@@ -156,10 +175,40 @@
     if (!sharedAudioCtx) {
       try { sharedAudioCtx = new AC(); } catch (_) { return null; }
     }
-    if (sharedAudioCtx.state === "suspended") {
+    if (sharedAudioCtx.state === "suspended" || sharedAudioCtx.state === "interrupted") {
       sharedAudioCtx.resume().catch(() => {});
     }
     return sharedAudioCtx;
+  }
+
+  async function ensureAudioCtxRunning() {
+    const ctx = getSharedAudioCtx();
+    if (!ctx) return null;
+    if (ctx.state !== "running") {
+      try {
+        await Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise((r) => setTimeout(r, 450)),
+        ]);
+      } catch (_) {}
+    }
+    if (ctx.state !== "running") {
+      try {
+        await Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise((r) => setTimeout(r, 450)),
+        ]);
+      } catch (_) {}
+    }
+    return ctx;
+  }
+
+  async function waitForAndroidPlaybackSlot() {
+    if (!IS_ANDROID) return;
+    const waitMs = 240 - (Date.now() - lastSrStopTs);
+    if (waitMs > 0 && waitMs <= 240) {
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
   }
   let handsFreeResumeTimer = null;
   let vadSpeechDetected = false;
@@ -180,6 +229,8 @@
   let relayManualClose = false;
   let lastScreenPngB64 = "";
   let lastScreenMime = "image/png";
+  let lastScreenCaption = "PC Desktop";
+  let screenPeekGen = 0;
   let lastDiffRawText = "";
   let deviceLookupSeq = 0;
   let typingOpen = false;
@@ -216,6 +267,7 @@
   let replyModeActive = false;
   let lastReplyText = "";
   let lastReplyAudio = null;
+  let lastReplyBuffer = null;
   let activeRunTurnId = null;
   let lastInterruptTs = 0;
   const cancelledTurnIds = new Set();
@@ -408,20 +460,53 @@
   }
 
   function matchWakePhrase(transcript) {
-    const text = String(transcript || "").trim();
-    if (!text) return { matched: false, phrase: "", remainder: text };
+    const raw = String(transcript || "");
+    if (!raw.trim()) return { matched: false, phrase: "", remainder: raw.trim(), consumedLen: 0 };
     const { matchers } = getActiveWakePhrases();
+    let best = null;
     for (const phrase of matchers) {
       const pat = phrase.split(/\s+/).map(escapeRegex).join("[\\s,.-]+");
-      const re = new RegExp(`(?:^|[\\s,;.!?-])(${pat})(?:$|[\\s,;.!?-]+)`, "i");
-      const m = text.match(re);
-      if (m) {
-        const afterIdx = m.index + m[0].length;
-        const remainder = text.slice(afterIdx).replace(/^[\s,;.!?-]+/, "").trim();
-        return { matched: true, phrase: m[1].trim(), remainder };
+      const re = new RegExp(`(?:^|[\\s,;.!?-])(${pat})(?=$|[\\s,;.!?-]+)`, "gi");
+      let m;
+      while ((m = re.exec(raw)) !== null) {
+        const endIdx = m.index + m[0].length;
+        // Prefer the latest wake phrase in cumulative transcripts; tie-break by longest matched phrase
+        if (
+          !best ||
+          endIdx > best.endIdx ||
+          (endIdx === best.endIdx && m[1].length > best.phrase.length)
+        ) {
+          best = { phrase: m[1].trim(), endIdx };
+        }
+        if (re.lastIndex === m.index) re.lastIndex++;
       }
     }
-    return { matched: false, phrase: "", remainder: text };
+    if (best) {
+      const afterSlice = raw.slice(best.endIdx);
+      const leadSep = afterSlice.match(/^[\s,;.!?-]+/)?.[0]?.length || 0;
+      const consumedLen = best.endIdx + leadSep;
+      const remainder = raw.slice(consumedLen).trim();
+      return { matched: true, phrase: best.phrase, remainder, consumedLen };
+    }
+    return { matched: false, phrase: "", remainder: raw.trim(), consumedLen: 0 };
+  }
+
+  // Revision-tolerant prefix slicer for cumulative non-final iOS SpeechRecognition slots
+  function sliceAfterConsumedWakePrefix(rawSlot, approxConsumedLen, fromWake = true) {
+    const raw = String(rawSlot || "");
+    if (!raw || approxConsumedLen <= 0) return { text: raw.trim(), nextConsumedLen: approxConsumedLen };
+    if (fromWake) {
+      const windowStr = raw.slice(0, Math.min(raw.length, approxConsumedLen + 22));
+      const wm = matchWakePhrase(windowStr);
+      if (wm.matched) {
+        const afterSlice = raw.slice(wm.consumedLen);
+        const leadSep = afterSlice.match(/^[\s,;.!?-]+/)?.[0]?.length || 0;
+        const nextLen = wm.consumedLen + leadSep;
+        return { text: raw.slice(nextLen).trim(), nextConsumedLen: nextLen };
+      }
+    }
+    const clamped = Math.min(raw.length, approxConsumedLen);
+    return { text: raw.slice(clamped).replace(/^[\s,;.!?-]+/, "").trim(), nextConsumedLen: approxConsumedLen };
   }
 
   function stripLeadingWakePhrase(text) {
@@ -837,7 +922,7 @@
   }
 
   // Buzz-word regexes — NEVER logged into transcript text or shown on screen
-  const ABORT_CMD_RE = /(?:^|[\s,;.!?-]+)(cancel(?:\s+cancel)+|stop(?:\s+stop)+|stop everything|stop all|cancel everything|cancel the request|cancel this request|cancel request|cancel this|cancel all|cancel|abort|stand down|annuler|cancelar|abbrechen)[\s,.!?]*$/i;
+  const ABORT_CMD_RE = /(?:^|[\s,;.!?-]+)(cancel(?:\s+cancel)+|stop(?:\s+stop)+|stop everything|stop all|cancel everything|cancel the request|cancel this request|cancel request|cancel this|cancel all|cancel|abort|stand down)[\s,.!?]*$/i;
   const CONTINUE_CMD_RE = /(?:^|[\s,;.!?-]+)(ok(?:ay)?\s+continue|ok(?:ay)?\s+keep\s+going|continue|keep\s+going|resume|go\s+on|carry\s+on)[\s,.!?]*$/i;
   const CLEAR_CMD_RE = /(?:^|[\s,;.!?-]+)(no\s+delete\s+all|delete\s+everything|delete\s+all|let'?s\s+start\s+again|lets\s+start\s+again|let'?s\s+restart|lets\s+restart|clear\s+everything|clear\s+all|erase\s+everything|wipe\s+everything|clear\s+that|start\s+over|reset)[\s,.!?]*$/i;
   const HOLD_EMPHATIC_RE = /(?:^|[\s,;.!?-]+)(wait\s+don'?t\s+send\s+yet|no\s+don'?t\s+send\s+yet|don'?t\s+send\s+yet|no\s+don'?t\s+send|wait\s+don'?t\s+send|hold\s+on\s+don'?t\s+send|don'?t\s+send|no\s+i\s+mean|i\s+mean|wrong\s+word|wrong(?:\s+wrong)+|wait wait wait|wait wait|wait a second|wait a sec|hold on|hold up|hold everything|no no no|no no|oh wait|oh no|oh stop|mistake(?:\s+mistake)+|error(?:\s+error)+)[\s,.!?]*$/i;
@@ -853,7 +938,7 @@
   const BARE_BACK_RE = /^(?:no\s+)?(?:go\s+)?back[\s,.!?]*$/i;
   const REPLACE_CMD_RE = /(?:^|[\s,;.!?-]+)(?:correct|change|replace)\s+(?:(?:the|this|that)\s+word\s+)?(.+?)\s+(?:to|with|into)\s+(.+?)[\s,.!?]*$/i;
   // Walkie-talkie & instant send commands ("go", "send", "send it", "run it", "go ahead", etc.)
-  const SIGN_OFF_RE = /(?:^|[\s,;.!?-]+)(over and out|roger that|copy that|go ahead|go do it|that'?s all|that is all|that'?s it|that is it|run it|send it|process it|process that|submit it|execute it|send|go|enviar|envoyer|senden)[\s,.!?]*$/i;
+  const SIGN_OFF_RE = /(?:^|[\s,;.!?-]+)(over and out|roger that|copy that|go ahead|go do it|that'?s all|that is all|that'?s it|that is it|run it|send it|process it|process that|submit it|execute it|send|go)[\s,.!?]*$/i;
 
   // Thinking-filler & incomplete-thought patience (distinct from buzz words like "stop" / "i mean")
   const THINKING_FILLER_RE = /(?:^|[\s,;.!?-]+)(?:h+m+|u+m+|u+h+|e+r+|a+h+|let me think|let'?s see|one sec|one second|give me a sec|well|actually|basically|you know|um+ like|so+|like)[\s,.!?]*$/i;
@@ -994,7 +1079,9 @@
     if (isFollowUpWindow) {
       clearFollowUpIdleTimer();
       isFollowUpWindow = false;
+      voiceStage?.classList.remove("follow-up-mode");
       voiceStageLabel.textContent = handsFree ? "HANDS-FREE · LISTENING" : "LISTENING";
+      setVoiceCmdHint('Say <b>"Go"</b>, <b>"Send"</b>, or <b>"Cancel"</b>…');
     }
     flashLed("speaking", 750);
   }
@@ -1025,7 +1112,7 @@
       if (document.querySelector(".modal:not(.hidden)")) return;
       if (activeAudio || ("speechSynthesis" in window && window.speechSynthesis.speaking)) return;
       startVoice({ followUpWindow: true });
-    }, delayMs);
+    }, IS_IOS ? Math.max(delayMs, 900) : delayMs);
   }
 
   function clearSilenceAutoTimer() {
@@ -1255,7 +1342,29 @@
   };
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    const hadSwController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then((reg) => {
+      try { reg.update(); } catch (_) {}
+    }).catch(() => {});
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadSwController) return;
+      try {
+        if (sessionStorage.getItem("vh_sw_reload") === "v75") return;
+        sessionStorage.setItem("vh_sw_reload", "v75");
+      } catch (_) {}
+      location.reload();
+    });
+  }
+
+  if (!document.getElementById("btn-dock-screen") || !document.getElementById("btn-workspace-quick")) {
+    try {
+      if (sessionStorage.getItem("vh_shell_recover") !== "v75") {
+        sessionStorage.setItem("vh_shell_recover", "v75");
+        const fresh = new URL(location.href);
+        fresh.searchParams.set("vh", String(Date.now()));
+        location.replace(fresh.toString());
+      }
+    } catch (_) {}
   }
 
   // --- Theme ---
@@ -1630,11 +1739,11 @@
     if (!clip || !clip.audio_b64) return false;
 
     let doneFired = false;
-    let safetyTimer = null;
+    let clipSafetyTimer = null;
     const onDone = () => {
       if (doneFired) return;
       doneFired = true;
-      if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
+      if (clipSafetyTimer) { clearTimeout(clipSafetyTimer); clipSafetyTimer = null; }
       activeAudio = null;
       activeAudioSource = null;
       if (typeof opts.onDone === "function") opts.onDone();
@@ -1642,24 +1751,25 @@
     stopAudioPlayback();
     const myGen = audioPlaybackGen;
     try {
-      const ctx = getSharedAudioCtx();
+      await waitForAndroidPlaybackSlot();
+      if (myGen !== audioPlaybackGen) return false;
+      const ctx = await ensureAudioCtxRunning();
       if (ctx) {
-        if (ctx.state === "suspended") {
-          await ctx.resume().catch(() => {});
+        if (myGen !== audioPlaybackGen) return false;
+        if (ctx.state === "running") {
+          const rawBytes = b64ToBytes(clip.audio_b64);
+          const audioBuf = await ctx.decodeAudioData(rawBytes.buffer.slice(0));
+          if (myGen !== audioPlaybackGen) return false;
+          const src = ctx.createBufferSource();
+          src.buffer = audioBuf;
+          src.connect(ctx.destination);
+          src.onended = onDone;
+          activeAudioSource = src;
+          activeAudio = { pause: () => { try { src.stop(); } catch (_) {} }, currentTime: 0 };
+          clipSafetyTimer = setTimeout(onDone, Math.max(3500, Math.ceil((audioBuf.duration || 2.5) * 1000) + 1500));
+          src.start(0);
+          return true;
         }
-        if (myGen !== audioPlaybackGen) return false;
-        const rawBytes = b64ToBytes(clip.audio_b64);
-        const audioBuf = await ctx.decodeAudioData(rawBytes.buffer.slice(0));
-        if (myGen !== audioPlaybackGen) return false;
-        const src = ctx.createBufferSource();
-        src.buffer = audioBuf;
-        src.connect(ctx.destination);
-        src.onended = onDone;
-        activeAudioSource = src;
-        activeAudio = { pause: () => { try { src.stop(); } catch (_) {} }, currentTime: 0 };
-        safetyTimer = setTimeout(onDone, Math.max(4500, Math.ceil((audioBuf.duration || 3) * 1000) + 1500));
-        src.start(0);
-        return true;
       }
       if (myGen !== audioPlaybackGen) return false;
       ttsAudioEl.muted = false;
@@ -1667,11 +1777,11 @@
       ttsAudioEl.onended = onDone;
       ttsAudioEl.onerror = onDone;
       activeAudio = ttsAudioEl;
-      safetyTimer = setTimeout(onDone, 6500);
+      clipSafetyTimer = setTimeout(onDone, 6500);
       await ttsAudioEl.play();
       return true;
     } catch (_) {
-      if (safetyTimer) { clearTimeout(safetyTimer); safetyTimer = null; }
+      if (clipSafetyTimer) { clearTimeout(clipSafetyTimer); clipSafetyTimer = null; }
       activeAudio = null;
       activeAudioSource = null;
       return false;
@@ -1807,6 +1917,7 @@
       safeStopRec(wakeRec);
       wakeRec = null;
     }
+    wakeRecHeardResult = false;
   }
 
   function canRunWakeListener() {
@@ -1825,24 +1936,48 @@
     }, delayMs);
   }
 
-  function bindWakeHandlers(rec, startIdx = 0) {
+  function bindWakeHandlers(rec, startIdx = 0, opts = {}) {
     let wakeFloorIdx = startIdx;
+    let wakeConsumedSlotIdx = typeof opts.consumedSlotIdx === "number" ? opts.consumedSlotIdx : -1;
+    let wakeConsumedChars = typeof opts.consumedChars === "number" ? opts.consumedChars : 0;
     wakeRec = rec;
+    wakeRecHeardResult = Boolean(opts.alreadyLive);
     rec.onstart = () => {
       wakeRetryCount = 0;
+      recordSrDiag("wake:start");
     };
     rec.onresult = (ev) => {
       if (!canRunWakeListener() || wakeRec !== rec) return;
+      wakeRecHeardResult = true;
       lastSrResultLen = ev.results.length;
+      if (ev.results.length > 0) {
+        lastRawSlotIdx = ev.results.length - 1;
+        lastRawSlotLen = String(ev.results[lastRawSlotIdx][0].transcript || "").length;
+      }
+      recordSrDiag(`wake:res(${ev.results.length})`);
       const fromIdx = Math.max(wakeFloorIdx, ev.results.length - 4);
       let recent = "";
       for (let i = fromIdx; i < ev.results.length; i++) {
-        recent += ev.results[i][0].transcript + " ";
+        let seg = String(ev.results[i][0].transcript || "");
+        if (i === wakeConsumedSlotIdx && wakeConsumedChars > 0) {
+          seg = seg.slice(Math.min(seg.length, wakeConsumedChars));
+        }
+        if (seg.trim()) recent += seg + " ";
       }
       // Allow "stop" / "stop stop" / "stop stop stop" buzz words to interrupt an active run cleanly
       if (state?.running) {
         if (/(?:^|[\s,;.!?-]+)(stop(?:\s+stop)+|stop everything|stop all|stop)[\s,.!?]*$/i.test(recent.trim())) {
-          wakeFloorIdx = ev.results.length;
+          const lastIdx = ev.results.length - 1;
+          const lastRes = ev.results[lastIdx];
+          if (lastRes && !lastRes.isFinal) {
+            wakeFloorIdx = lastIdx;
+            wakeConsumedSlotIdx = lastIdx;
+            wakeConsumedChars = String(lastRes[0].transcript || "").length;
+          } else {
+            wakeFloorIdx = ev.results.length;
+            wakeConsumedSlotIdx = -1;
+            wakeConsumedChars = 0;
+          }
           performPolishedInterrupt();
         }
         return;
@@ -1852,25 +1987,32 @@
         dismissReplyTeleprompter();
         playWakeChime();
         flashLed("wake", 900);
-        // UNIFIED LIVE HANDOFF: Promote this live recognition session directly into command mode!
-        // Zero stop/start teardown on iOS Safari -> eliminates AVAudioSession lockups!
+        // UNIFIED LIVE HANDOFF: Promote this live continuous recognition session directly into command mode!
+        // Zero stop/start teardown on iOS Safari -> preserves user-gesture session across "Hey Mic" -> command -> "Go"/"Cancel"!
         const liveRec = rec;
         wakeRec = null;
+        wakeRecHeardResult = false;
         if (wakeRestartTimer) { clearTimeout(wakeRestartTimer); wakeRestartTimer = null; }
-        const lastRes = ev.results[ev.results.length - 1];
-        const nextIdx = lastRes && !lastRes.isFinal ? ev.results.length - 1 : ev.results.length;
+        const lastIdx = ev.results.length - 1;
+        const lastRes = ev.results[lastIdx];
+        const lastRaw = lastRes ? String(lastRes[0].transcript || "") : "";
+        const slotWake = lastRes && !lastRes.isFinal ? matchWakePhrase(lastRaw) : null;
+        const nextIdx = lastRes && !lastRes.isFinal ? lastIdx : ev.results.length;
         startVoice({
           reuseRec: liveRec,
           startIdx: nextIdx,
           wakePhrase: m.phrase,
+          wakeSlotIdx: lastRes && !lastRes.isFinal ? lastIdx : -1,
+          wakeConsumedChars: slotWake && slotWake.matched ? slotWake.consumedLen : (lastRes && !lastRes.isFinal ? lastRaw.length : 0),
           initialRemainder: lastRes && !lastRes.isFinal ? "" : m.remainder,
-          initialInterim: lastRes && !lastRes.isFinal ? (m.remainder || "") : "",
+          initialInterim: lastRes && !lastRes.isFinal ? (slotWake && slotWake.matched ? slotWake.remainder : (m.remainder || "")) : "",
         });
       }
     };
     rec.onerror = (e) => {
       if (wakeRec !== rec) return;
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      recordSrDiag(`wake:err(${e.error || "?"})`);
+      if (e.error === "not-allowed") {
         autoWakeUp = false;
         localStorage.setItem("vh_autowake", "0");
         updateWakeButton();
@@ -1880,14 +2022,22 @@
       }
       safeStopRec(rec);
       wakeRec = null;
+      wakeRecHeardResult = false;
       wakeRetryCount = Math.min(wakeRetryCount + 1, 5);
-      scheduleWakeRestart(220 + wakeRetryCount * 220);
+      // On iOS Safari, if a non-gesture post-TTS restart hits service-not-allowed, wait quietly for the next user tap/click
+      if (IS_IOS && e.error === "service-not-allowed" && wakeRetryCount >= 2) {
+        return;
+      }
+      const delay = e.error === "service-not-allowed" ? (700 + wakeRetryCount * 450) : (250 + wakeRetryCount * 250);
+      scheduleWakeRestart(delay);
     };
     rec.onend = () => {
       if (wakeRec !== rec) return;
       wakeRec = null;
+      wakeRecHeardResult = false;
+      recordSrDiag("wake:end");
       if (canRunWakeListener()) {
-        scheduleWakeRestart(160);
+        scheduleWakeRestart(IS_IOS ? 320 : 160);
       }
     };
   }
@@ -1902,30 +2052,34 @@
     if (!SR) return;
     try {
       const rec = new SR();
-      rec.lang = safeWakeLang(voiceLang);
-      // On iOS Safari, continuous=true causes silent zombie recognition after 1 utterance; non-continuous auto-restarts cleanly
-      rec.continuous = !IS_IOS;
+      rec.lang = "en-US";
+      // Keep continuous=true on ALL platforms (including iOS Safari!) so a promoted "Hey Mic" session
+      // stays alive across pauses for the user's command, "Go", and "Cancel" without a gesture-less restart!
+      rec.continuous = true;
       rec.interimResults = true;
       lastSrResultLen = 0;
       bindWakeHandlers(rec, 0);
       rec.start();
+      recordSrDiag("wake:arm");
     } catch (_) {
       wakeRec = null;
       wakeRetryCount = Math.min(wakeRetryCount + 1, 5);
-      scheduleWakeRestart(500 + wakeRetryCount * 300);
+      if (!IS_IOS && wakeRetryCount <= 4) {
+        scheduleWakeRestart(600 + wakeRetryCount * 400);
+      }
     }
   }
 
-  // Watchdog + user-gesture re-arm so iOS Safari never leaves Voice Wake silently dead
+  // Watchdog (non-iOS) + user-gesture re-arm (click/touchend for WebKit transient user activation on iOS!)
   setInterval(() => {
-    if (autoWakeUp && !wakeRec && !wakeRestartTimer && canRunWakeListener()) {
+    if (!IS_IOS && autoWakeUp && !wakeRec && !wakeRestartTimer && canRunWakeListener()) {
       wakeRetryCount = 0;
       syncWakeListener();
     }
   }, 1500);
-  document.addEventListener("pointerdown", (e) => {
-    // Never spin up wakeRec when the user is tapping the Mic orb or dock controls!
-    if (btnMic?.contains(e.target) || btnDockWake?.contains(e.target) || btnCancelVoice?.contains(e.target) || btnToggleType?.contains(e.target)) {
+  const rearmWakeOnUserGesture = (e) => {
+    const t = e && e.target;
+    if (t && (btnMic?.contains(t) || btnDockWake?.contains(t) || btnWakeToggle?.contains(t) || btnCancelVoice?.contains(t) || btnSendVoice?.contains(t) || btnToggleType?.contains(t))) {
       return;
     }
     if (autoWakeUp && !wakeRec && canRunWakeListener()) {
@@ -1933,7 +2087,9 @@
       if (wakeRestartTimer) { clearTimeout(wakeRestartTimer); wakeRestartTimer = null; }
       syncWakeListener();
     }
-  }, { passive: true });
+  };
+  document.addEventListener("click", rearmWakeOnUserGesture, { passive: true });
+  document.addEventListener("touchend", rearmWakeOnUserGesture, { passive: true });
 
   function cancelHandsFreeResume() {
     if (handsFreeResumeTimer) {
@@ -2087,13 +2243,15 @@
     clearVoiceSignal();
     clearProcessingPretext(false);
     replyModeActive = false;
+    document.querySelectorAll(".turn-card.in-teleprompter").forEach((c) => c.classList.remove("in-teleprompter"));
     processingModeActive = true;
     pretextHasRealStep = false;
     lastTranscriptKey = "";
+    hideScreenPeek();
     clearLedClasses();
     voiceEditBox?.classList.add("hidden");
     voiceTranscript.classList.remove("hidden");
-    voiceStage.classList.remove("hidden", "speaking-mode", "transcribing", "signoff-armed", "hold-mode", "reply-mode");
+    voiceStage.classList.remove("hidden", "speaking-mode", "transcribing", "signoff-armed", "hold-mode", "reply-mode", "follow-up-mode");
     // Message box glows GREEN while processing / sending
     voiceStage.classList.add("processing-mode");
     voiceStageLabel.textContent = pillLabel || "PROCESSING";
@@ -2322,7 +2480,10 @@
     stopVisualizer();
     replyModeActive = true;
     lastReplyText = clean;
-    if (audioObj !== undefined) lastReplyAudio = audioObj;
+    if (audioObj !== undefined) {
+      lastReplyAudio = audioObj;
+      lastReplyBuffer = null;
+    }
     document.querySelectorAll(".turn-card.in-teleprompter").forEach((c) => c.classList.remove("in-teleprompter"));
     if (turnId) {
       document.querySelector(`.turn-card[data-turn="${turnId}"]`)?.classList.add("in-teleprompter");
@@ -2341,6 +2502,34 @@
     btnSendVoice?.classList.add("hidden");
     btnRespeakReply?.classList.remove("hidden");
     btnDismissReply?.classList.remove("hidden");
+    $("btn-stop-speaking")?.classList.add("hidden");
+    prefetchReplyAudio(clean);
+  }
+
+  function prefetchReplyAudio(text) {
+    if (!text || lastReplyAudio || !state) return;
+    const useGender = voiceGender;
+    const useTone = voiceTone;
+    const req = mode === "relay"
+      ? wsRpc({ type: "tts", text, gender: useGender, tone: useTone }, 15000)
+      : api("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, gender: useGender, tone: useTone }),
+        }).then((res) => res.json());
+    Promise.resolve(req).then((data) => {
+      if (!data || !data.ok || !data.audio_b64) return;
+      if (lastReplyText !== text) return;
+      lastReplyAudio = { audio_b64: data.audio_b64, mime_type: data.mime_type || "audio/wav" };
+      const ctx = getSharedAudioCtx();
+      if (!ctx) return;
+      try {
+        const cacheBytes = b64ToBytes(data.audio_b64);
+        ctx.decodeAudioData(cacheBytes.buffer.slice(0)).then((buf) => {
+          if (buf && lastReplyText === text) lastReplyBuffer = buf;
+        }).catch(() => {});
+      } catch (_) {}
+    }).catch(() => {});
   }
 
   function dismissReplyTeleprompter() {
@@ -2368,14 +2557,16 @@
     clearLedClasses();
     voiceEditBox?.classList.add("hidden");
     voiceTranscript.classList.remove("hidden");
-    voiceStage.classList.remove("hidden", "transcribing", "signoff-armed", "reply-mode", "processing-mode");
+    hideScreenPeek();
+    voiceStage.classList.remove("hidden", "transcribing", "signoff-armed", "reply-mode", "processing-mode", "follow-up-mode");
     // Message box & orb glow BLUE immediately while listening / speaking
     voiceStage.classList.add("speaking-mode");
+    if (isFollowUpWindow) voiceStage.classList.add("follow-up-mode");
     btnMic?.classList.add("led-speaking");
     voiceStageLabel.textContent = label;
     setVoiceCmdHint(
       isFollowUpWindow
-        ? 'Speak to follow up · or wait <b>5s</b> to close'
+        ? ""
         : 'Say <b>"Go"</b>, <b>"Send"</b>, or <b>"Cancel"</b>…'
     );
     voiceTimer.textContent = "0:00";
@@ -2414,7 +2605,7 @@
       clearInterval(voiceTimerIv);
       voiceTimerIv = null;
     }
-    voiceStage.classList.remove("speaking-mode", "transcribing", "signoff-armed", "hold-mode");
+    voiceStage.classList.remove("speaking-mode", "transcribing", "signoff-armed", "hold-mode", "follow-up-mode");
     if (opts.keepCancelFlash) {
       stopVisualizer();
       voiceStage.classList.remove("processing-mode", "reply-mode", "hidden");
@@ -2565,7 +2756,7 @@
     const dismissErrBtn = card.querySelector(".dismiss-err-btn");
     if (dismissErrBtn) dismissErrBtn.onclick = () => dismissFailedTurn(rec.turn_id);
     const playBtn = card.querySelector(".play-btn");
-    if (playBtn) playBtn.onclick = () => speakText(rec.summary);
+    if (playBtn) playBtn.onclick = () => { ensureAudioCtxRunning(); speakText(rec.summary); };
     const copySumBtn = card.querySelector(".btn-copy-summary");
     if (copySumBtn) copySumBtn.onclick = () => copyToClipboard(rec.summary, copySumBtn);
     const shotWrap = card.querySelector(".shot-thumb-wrap");
@@ -2621,13 +2812,60 @@
     }
     stopAudioPlayback();
     dismissReplyTeleprompter();
+    if (recording) {
+      try { stopVoice(true, { silentFollowUpEnd: true }); } catch (_) {}
+    }
     if (!state || !state.history || !state.history.length) {
       emptyState.classList.remove("hidden");
+      updateSessionChrome();
       return;
     }
+
+    // +New must go to the Home screen immediately. Do not wait for the PC state_update.
+    clearRequestWatchdogs();
+    clearMilestoneTimers();
+    clearProcessingPretext(false);
+    pendingOptimisticTurnId = null;
+    activeRunTurnId = null;
+    inFlightClientReqId = "";
+    inFlightPromptText = "";
+    lastDeliveredTurnId = "";
+    lastReplyText = "";
+    lastReplyAudio = null;
+    lastReplyBuffer = null;
+    spokenTurnIds.clear();
+    cancelledTurnIds.clear();
+    turnScreenshots.clear();
+    state.history = [];
+    state.running = false;
+    state.awaiting_approval = false;
+    feed.querySelectorAll(".turn-card").forEach((n) => n.remove());
+    emptyState.classList.remove("hidden");
+    updateActionBanner(false, false, "");
+    setStatusDot(relayHostOnline ? "on" : "off");
+    savePersistedFailedTurns();
+    updateSessionChrome();
+    touchActivity();
+    syncWakeListener();
+
     try {
-      await sendAction("new_session");
-      turnScreenshots.clear();
+      if (mode === "relay") {
+        const socketStale = !ws || ws.readyState !== WebSocket.OPEN || !relayHostOnline || (Date.now() - lastWsRxAt > 18000);
+        if (socketStale && currentDevice) await waitForRelayReady(4000);
+        let sent = await relaySend({ type: "new_session" });
+        if (!sent) {
+          const ready = await waitForRelayReady(4000);
+          if (ready) sent = await relaySend({ type: "new_session" });
+        }
+        if (!sent) throw new Error("PC unreachable — cleared this screen only");
+        setTimeout(() => {
+          if (state && (!state.history || !state.history.length)) {
+            relaySend({ type: "get_state" }).catch(() => {});
+          }
+        }, 900);
+      } else {
+        await sendAction("new_session");
+      }
       touchActivity();
       if (reason === "idle") {
         showVoiceStatus("Session archived to History", 2600);
@@ -2715,7 +2953,7 @@
             </div>
           `;
           const pb = card.querySelector(".play-btn");
-          if (pb) pb.onclick = () => speakText(rec.summary);
+          if (pb) pb.onclick = () => { ensureAudioCtxRunning(); speakText(rec.summary); };
           const cb = card.querySelector(".btn-copy-summary");
           if (cb) cb.onclick = () => copyToClipboard(rec.summary, cb);
           detailEl.appendChild(card);
@@ -2724,12 +2962,12 @@
       }
     }
 
-    if (searchWrap) searchWrap.classList.toggle("hidden", archives.length === 0);
     listEl.classList.remove("hidden");
     detailEl.classList.add("hidden");
     backBtn.classList.add("hidden");
     clearAllBtn.classList.toggle("hidden", archives.length === 0);
     titleEl.textContent = "History";
+    if (searchWrap) searchWrap.classList.toggle("hidden", archives.length === 0);
 
     const q = (historySearchQuery || "").trim().toLowerCase();
     const filtered = q
@@ -2782,6 +3020,29 @@
       };
       listEl.appendChild(row);
     });
+  }
+
+  function cancelPendingReplySpeechWait() {
+    if (pendingReplySpeechTimer) {
+      clearTimeout(pendingReplySpeechTimer);
+      pendingReplySpeechTimer = null;
+    }
+    pendingReplySpeechTurnId = "";
+  }
+
+  function scheduleRecoveredReplySpeech(rec) {
+    if (!rec || !rec.summary) return;
+    const turnId = rec.turn_id || "";
+    cancelPendingReplySpeechWait();
+    pendingReplySpeechTurnId = turnId;
+    pendingReplySpeechTimer = setTimeout(() => {
+      pendingReplySpeechTimer = null;
+      pendingReplySpeechTurnId = "";
+      if (turnId && spokenTurnIds.has(turnId)) return;
+      if (recording || typingOpen) return;
+      if (turnId) spokenTurnIds.add(turnId);
+      speakText(rec.summary, { followUpAfter: rec.status === "ok" });
+    }, 700);
   }
 
   function renderState(st) {
@@ -2863,8 +3124,6 @@
       const prefix = st.device_name ? `${st.device_name} · ` : "";
       workspaceSub.textContent = prefix + shortPath(st.workspace);
     }
-    const wsQuickBtn = $("btn-workspace-quick");
-    if (wsQuickBtn && st.workspace) wsQuickBtn.title = `PC Workspace: ${st.workspace}`;
     if (st.agent_name) {
       const cleanedName = String(st.agent_name).trim();
       userProfile.agent_name = !cleanedName || cleanedName.toLowerCase() === "big mic" ? "Mic" : cleanedName;
@@ -2885,10 +3144,6 @@
     if (st.tts_tone === "calm" || st.tts_tone === "upbeat") {
       voiceTone = st.tts_tone;
       localStorage.setItem("vh_voice_tone", voiceTone);
-    }
-    if (typeof st.voice_lang === "string" && st.voice_lang.trim()) {
-      voiceLang = st.voice_lang.trim();
-      localStorage.setItem("vh_voice_lang", voiceLang);
     }
     syncVoiceSettingsUi();
     // Keep Home screen suggestions rotating & non-clickable (never overwrite with clickable legacy chips!)
@@ -2924,20 +3179,22 @@
     const hydrogenReady = Boolean(hydrogen ? hydrogen.available : st.gemini_ready);
 
     $("workspace-input").value = st.workspace || "";
+    const acDiag = sharedAudioCtx ? sharedAudioCtx.state : "none";
     $("host-meta").innerHTML = `
       <div class="meta-cell">Assistant<b>${escapeHtml(getAgentName())} · ${hydrogenReady ? "Ready" : "Key Needed"}</b></div>
       <div class="meta-cell">${st.device_id ? (relayUsesE2ee ? "Encrypted PC" : "PC Device ID") : "Voice Engine"}<b>${escapeHtml(st.device_id ? `${st.device_id}${relayUsesE2ee ? " · E2EE" : ""}` : (st.gemini_ready ? "Voice HD" : "Web Speech"))}</b></div>
+      <div class="meta-cell" style="grid-column:1 / -1">Diagnostics<b id="vh-voice-diag" style="font-family:var(--font-mono);font-size:11px;opacity:.85">${escapeHtml(`${APP_BUILD} · ${IS_IOS ? "iOS" : (IS_ANDROID ? "Android" : "Web")} · SR:${lastSrDiag} · AC:${acDiag} · wake:${wakeRec ? "on" : "off"} · cmd:${speechRec ? "on" : "off"}`)}</b></div>
     `;
 
-    // If a turn finished while the phone was reconnecting, display & speak the recovered answer immediately!
+    // If a turn finished while the phone was reconnecting, display the answer immediately.
+    // Wait briefly for turn_complete audio so speech is not delayed by a second TTS fetch.
     if (recoveredRec && recoveredRec.status !== "running" && recoveredRec.summary && !recording) {
       showReplyTeleprompter(recoveredRec.summary, recoveredRec.turn_id, null);
       const alreadySpoken = recoveredRec.turn_id && spokenTurnIds.has(recoveredRec.turn_id);
       if (autoSpeak && !alreadySpoken) {
-        if (recoveredRec.turn_id) spokenTurnIds.add(recoveredRec.turn_id);
-        speakText(recoveredRec.summary, { followUpAfter: recoveredRec.status === "ok" });
+        scheduleRecoveredReplySpeech(recoveredRec);
       } else if (recoveredRec.status === "ok") {
-        schedulePostReplyListenWindow(650);
+        schedulePostReplyListenWindow(IS_IOS ? 900 : 2600);
       }
     }
   }
@@ -2969,8 +3226,6 @@
     $("btn-voice-male")?.classList.toggle("active", voiceGender === "male");
     $("btn-tone-calm")?.classList.toggle("active", voiceTone !== "upbeat");
     $("btn-tone-upbeat")?.classList.toggle("active", voiceTone === "upbeat");
-    const langSel = $("voice-lang-select");
-    if (langSel && langSel.value !== voiceLang) langSel.value = voiceLang;
     $("btn-teleprompt-clean")?.classList.toggle("active", !showTeleprompt);
     $("btn-teleprompt-live")?.classList.toggle("active", showTeleprompt);
   }
@@ -3350,6 +3605,7 @@
         showProcessingPretext(ackText || "Working on your request…", `${getAgentName().toUpperCase()} · WORKING`);
       }
       armStallWatchdog(msg.turn_id);
+      if (autoSpeak) ensureAudioCtxRunning();
       const spokeAck = Boolean(ackText && autoSpeak && !recording);
       if (spokeAck) {
         speakMilestoneCue("ack");
@@ -3460,22 +3716,24 @@
         }
       };
 
-      // Synchronized arrival: decode Gemini HD audio first so reply text & Gemini voice arrive on the exact same frame!
+      // Show the reply text immediately, then start speech on the next turn of the event loop.
+      revealReplyNow();
       const alreadySpoken = Boolean(tid && spokenTurnIds.has(tid));
-      if (autoSpeak && msg.record.summary && !alreadySpoken) {
+      if (autoSpeak && msg.record.summary && (!alreadySpoken || preloaded)) {
+        cancelPendingReplySpeechWait();
         if (tid) spokenTurnIds.add(tid);
         speakText(msg.record.summary, {
           resumeHandsFree: handsFree,
           followUpAfter: shouldOpenFollowUp,
           preloadedAudio: preloaded,
-          onAudioStart: revealReplyNow,
         });
-      } else {
-        revealReplyNow();
+      } else if (!autoSpeak || !msg.record.summary) {
         if (shouldOpenFollowUp) {
-          schedulePostReplyListenWindow(650);
-        } else if (handsFree) {
+          schedulePostReplyListenWindow(IS_IOS ? 900 : 2600);
+        } else if (handsFree && !IS_IOS) {
           scheduleHandsFreeResume();
+        } else if (IS_IOS && autoWakeUp) {
+          setTimeout(syncWakeListener, 950);
         }
       }
     } else if (msg.type === "proactive_alert") {
@@ -3501,8 +3759,54 @@
   let mobileAudioUnlocked = false;
 
   function unlockMobileAudio(ev) {
-    // NEVER steal iOS AVAudioSession into Playback mode when the user is tapping the Mic orb or recording!
-    if (recording || (ev && ev.target && btnMic?.contains(ev.target))) {
+    const speakTap = Boolean(ev && ev.target && (
+      btnRespeakReply?.contains(ev.target) ||
+      $("btn-preview-voice")?.contains(ev.target) ||
+      ev.target.closest?.(".play-btn")
+    ));
+    // NEVER touch AudioContext or HTML5 <audio> while SpeechRecognition is active (including click
+    // bubbling up to document right after btnMic.onclick or btnDockWake.onclick started SR!).
+    // Speaker / replay taps are allowed so the reply can actually play.
+    if (!speakTap && (recording || speechRec || wakeRec)) {
+      return;
+    }
+    if (IS_IOS) {
+      // On iOS Safari, unlock WebAudio ONCE on first touchstart/pointerdown (BEFORE click starts SR!)
+      // using a 1-sample silent AudioBuffer — NEVER call HTML5 <audio>.play(), which switches
+      // AVAudioSession into Playback mode and deafens webkitSpeechRecognition!
+      if (ev && ev.type === "click") return;
+      if (mobileAudioUnlocked && sharedAudioCtx && sharedAudioCtx.state === "running") return;
+      const ctx = getSharedAudioCtx();
+      if (ctx) {
+        try {
+          const silentBuf = ctx.createBuffer(1, 1, 22050);
+          const s = ctx.createBufferSource();
+          s.buffer = silentBuf;
+          s.connect(ctx.destination);
+          s.start(0);
+          mobileAudioUnlocked = true;
+        } catch (_) {}
+      }
+      return;
+    }
+    if (IS_ANDROID) {
+      // Unlock Web Audio on the first Android tap, including Speak, so later ack/reply
+      // playback is not blocked by autoplay after SpeechRecognition.
+      if (mobileAudioUnlocked && sharedAudioCtx && sharedAudioCtx.state === "running") return;
+      const ctx = getSharedAudioCtx();
+      if (ctx) {
+        try {
+          const silentBuf = ctx.createBuffer(1, 1, 22050);
+          const s = ctx.createBufferSource();
+          s.buffer = silentBuf;
+          s.connect(ctx.destination);
+          s.start(0);
+          mobileAudioUnlocked = true;
+        } catch (_) {}
+      }
+      return;
+    }
+    if (ev && ev.target && btnMic?.contains(ev.target)) {
       getSharedAudioCtx();
       return;
     }
@@ -3537,6 +3841,9 @@
     const on = Boolean(active);
     $("btn-stop-speaking")?.classList.toggle("hidden", !on);
     $("btn-dock-stop-speaking")?.classList.toggle("hidden", !on);
+    if (replyModeActive) {
+      btnRespeakReply?.classList.toggle("hidden", on);
+    }
   }
 
   function stopAudioPlayback() {
@@ -3558,7 +3865,11 @@
       activeAudio = null;
     }
     if ("speechSynthesis" in window) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
+      try {
+        if (!IS_IOS || window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+        }
+      } catch (_) {}
     }
     setSpeakingUi(false);
   }
@@ -3586,41 +3897,55 @@
     stopWakeListener();
     stopAudioPlayback();
     const myGen = audioPlaybackGen;
-    needsIosMicPrime = true;
+    const ctxPromise = ensureAudioCtxRunning();
+    await waitForAndroidPlaybackSlot();
+    if (myGen !== audioPlaybackGen) {
+      fireReveal();
+      return;
+    }
+    let doneFired = false;
+    let didPlayAudio = false;
+    let speakSafetyTimer = null;
     const onDone = () => {
+      if (doneFired) return;
+      doneFired = true;
+      if (speakSafetyTimer) { clearTimeout(speakSafetyTimer); speakSafetyTimer = null; }
       if (myGen !== audioPlaybackGen) return;
       activeAudio = null;
       activeAudioSource = null;
+      lastAudioStopAt = Date.now();
       setSpeakingUi(false);
       if (opts.followUpAfter && !recording && !state?.running && !typingOpen) {
-        schedulePostReplyListenWindow(IS_IOS ? 420 : 320);
-      } else if (opts.resumeHandsFree && handsFree) {
+        schedulePostReplyListenWindow(IS_IOS ? 900 : (didPlayAudio ? 380 : 2600));
+      } else if (!IS_IOS && opts.resumeHandsFree && handsFree) {
         scheduleHandsFreeResume();
       } else {
-        setTimeout(syncWakeListener, IS_IOS ? 900 : 500);
+        setTimeout(syncWakeListener, IS_IOS ? 1050 : 500);
       }
     };
-    // Safety ceiling: never delay text reveal more than 900ms if TTS fetch/decode is slow
-    const revealGuard = opts.onAudioStart ? setTimeout(fireReveal, 900) : null;
-    if ((opts.preloadedAudio && opts.preloadedAudio.audio_b64) || (state && state.gemini_ready)) {
+    const revealGuard = opts.onAudioStart ? setTimeout(fireReveal, 120) : null;
+    if ((opts.preloadedAudio && opts.preloadedAudio.audio_b64) || state) {
       try {
         let data = opts.preloadedAudio && opts.preloadedAudio.audio_b64
           ? { ok: true, audio_b64: opts.preloadedAudio.audio_b64, mime_type: opts.preloadedAudio.mime_type || "audio/wav" }
           : null;
-        if (!data) {
-          const useGender = opts.gender || voiceGender;
-          const useTone = opts.tone || voiceTone;
-          if (mode === "relay") {
-            data = await wsRpc({ type: "tts", text, gender: useGender, tone: useTone }, 15000);
-          } else {
-            const res = await api("/api/tts", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ text, gender: useGender, tone: useTone }),
-            });
-            data = await res.json();
-          }
-        }
+        const ttsPromise = data
+          ? Promise.resolve(data)
+          : (async () => {
+              const useGender = opts.gender || voiceGender;
+              const useTone = opts.tone || voiceTone;
+              if (mode === "relay") {
+                return wsRpc({ type: "tts", text, gender: useGender, tone: useTone }, 15000);
+              }
+              const res = await api("/api/tts", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text, gender: useGender, tone: useTone }),
+              });
+              return res.json();
+            })();
+        data = await ttsPromise;
+        const ctx = await ctxPromise;
         if (myGen !== audioPlaybackGen) {
           if (revealGuard) clearTimeout(revealGuard);
           fireReveal();
@@ -3628,29 +3953,40 @@
         }
         if (data && data.ok && data.audio_b64) {
           lastReplyAudio = { audio_b64: data.audio_b64, mime_type: data.mime_type || "audio/wav" };
+          if (ctx && !lastReplyBuffer) {
+            try {
+              const cacheBytes = b64ToBytes(data.audio_b64);
+              ctx.decodeAudioData(cacheBytes.buffer.slice(0)).then((buf) => {
+                if (buf) lastReplyBuffer = buf;
+              }).catch(() => {});
+            } catch (_) {}
+          }
           // Prefer Web Audio API decodeAudioData on iOS so HTML5 <audio> doesn't lock AVAudioSession!
-          const ctx = getSharedAudioCtx();
           if (ctx) {
             try {
-              const rawBytes = b64ToBytes(data.audio_b64);
-              const audioBuf = await ctx.decodeAudioData(rawBytes.buffer.slice(0));
-              if (myGen !== audioPlaybackGen) {
+              if (ctx.state === "running") {
+                const rawBytes = b64ToBytes(data.audio_b64);
+                const audioBuf = await ctx.decodeAudioData(rawBytes.buffer.slice(0));
+                if (myGen !== audioPlaybackGen) {
+                  if (revealGuard) clearTimeout(revealGuard);
+                  fireReveal();
+                  return;
+                }
+                lastReplyBuffer = audioBuf;
                 if (revealGuard) clearTimeout(revealGuard);
+                const src = ctx.createBufferSource();
+                src.buffer = audioBuf;
+                src.connect(ctx.destination);
+                src.onended = onDone;
+                activeAudioSource = src;
+                activeAudio = { pause: () => { try { src.stop(); } catch (_) {} }, currentTime: 0 };
+                didPlayAudio = true;
+                speakSafetyTimer = setTimeout(onDone, Math.max(6000, Math.ceil((audioBuf.duration || 6) * 1000) + 2200));
                 fireReveal();
+                setSpeakingUi(true);
+                src.start(0);
                 return;
               }
-              if (revealGuard) clearTimeout(revealGuard);
-              const src = ctx.createBufferSource();
-              src.buffer = audioBuf;
-              src.connect(ctx.destination);
-              src.onended = onDone;
-              activeAudioSource = src;
-              activeAudio = { pause: () => { try { src.stop(); } catch (_) {} }, currentTime: 0 };
-              // Reveal text and start Gemini HD voice on the exact same frame!
-              fireReveal();
-              setSpeakingUi(true);
-              src.start(0);
-              return;
             } catch (_) {
               activeAudio = null;
               activeAudioSource = null;
@@ -3667,16 +4003,41 @@
           ttsAudioEl.onended = onDone;
           ttsAudioEl.onerror = onDone;
           activeAudio = ttsAudioEl;
+          didPlayAudio = true;
+          speakSafetyTimer = setTimeout(onDone, 45000);
           fireReveal();
           setSpeakingUi(true);
-          await ttsAudioEl.play();
-          return;
+          try {
+            await ttsAudioEl.play();
+            return;
+          } catch (_) {
+            activeAudio = null;
+            didPlayAudio = false;
+          }
         }
       } catch (_) {
+        if (speakSafetyTimer) { clearTimeout(speakSafetyTimer); speakSafetyTimer = null; }
         activeAudio = null;
       }
     }
-    // Never fall back to robotic OS speechSynthesis — reveal text cleanly and continue!
+    // Android/desktop last resort if HD audio cannot start. iOS stays silent here so
+    // speechSynthesis cannot lock AVAudioSession out of the next mic turn.
+    if (!IS_IOS && myGen === audioPlaybackGen && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(String(text || "").slice(0, 500));
+        u.lang = voiceLang === "yo-NG" ? "en-NG" : (voiceLang || "en-US");
+        const bv = pickBrowserVoice(opts.gender || voiceGender, opts.tone || voiceTone);
+        if (bv) u.voice = bv;
+        u.onend = onDone;
+        u.onerror = onDone;
+        if (revealGuard) clearTimeout(revealGuard);
+        fireReveal();
+        setSpeakingUi(true);
+        window.speechSynthesis.speak(u);
+        return;
+      } catch (_) {}
+    }
     if (revealGuard) clearTimeout(revealGuard);
     fireReveal();
     onDone();
@@ -3854,14 +4215,82 @@
   }
   initScreenViewerControls();
 
+  function setClippedCaption(el, text) {
+    if (!el) return;
+    const caption = String(text || "");
+    el.textContent = caption;
+    el.title = caption;
+  }
+
+  function hideScreenPeek() {
+    screenPeekGen++;
+    $("screen-peek")?.classList.add("hidden");
+  }
+
+  function isScreenPeekOpen() {
+    const peek = $("screen-peek");
+    return Boolean(peek && !peek.classList.contains("hidden"));
+  }
+
+  function toggleLiveScreenPeek() {
+    if (isScreenPeekOpen()) {
+      hideScreenPeek();
+      return;
+    }
+    fetchLiveScreenPeek();
+  }
+
+  function showScreenPeekLoading(message = "Capturing desktop…") {
+    const peek = $("screen-peek");
+    if (!peek) return;
+    peek.classList.remove("hidden");
+    setClippedCaption($("screen-peek-meta"), message);
+    $("screen-peek-img")?.classList.add("hidden");
+    const loading = $("screen-peek-loading");
+    if (loading) {
+      loading.innerHTML = '<span class="banner-spinner"></span><span>' + message + "</span>";
+      loading.classList.remove("hidden");
+    }
+  }
+
+  function renderScreenPeek(imgB64, caption, mimeType = "image/png") {
+    lastScreenPngB64 = imgB64 || "";
+    lastScreenMime = mimeType || "image/png";
+    lastScreenCaption = caption || "PC Desktop";
+    const peek = $("screen-peek");
+    if (!peek) return;
+    peek.classList.remove("hidden");
+    setClippedCaption($("screen-peek-meta"), lastScreenCaption);
+    const img = $("screen-peek-img");
+    if (img) {
+      img.src = `data:${lastScreenMime};base64,${imgB64}`;
+      img.classList.remove("hidden");
+    }
+    $("screen-peek-loading")?.classList.add("hidden");
+  }
+
+  function showScreenPeekError(message) {
+    const peek = $("screen-peek");
+    if (!peek) return;
+    peek.classList.remove("hidden");
+    setClippedCaption($("screen-peek-meta"), message || "Could not capture screenshot");
+    $("screen-peek-img")?.classList.add("hidden");
+    const loading = $("screen-peek-loading");
+    if (loading) {
+      loading.textContent = message || "Could not capture screenshot";
+      loading.classList.remove("hidden");
+    }
+  }
+
   function openScreenLightbox(imgB64, caption, mimeType = "image/png") {
     lastScreenPngB64 = imgB64 || "";
     lastScreenMime = mimeType || "image/png";
+    lastScreenCaption = caption || "PC Desktop";
     screenPrefLandscape = true;
     syncScreenOrientation();
     resetScreenZoom();
     $("screen-modal").classList.remove("hidden");
-    $("screen-meta").textContent = caption || "PC Desktop";
+    setClippedCaption($("screen-meta"), lastScreenCaption);
     $("screen-loading").classList.add("hidden");
     const img = $("screen-img");
     img.src = `data:${lastScreenMime};base64,${imgB64}`;
@@ -3869,36 +4298,58 @@
     $("btn-download-screen")?.classList.toggle("hidden", !lastScreenPngB64);
   }
 
-  async function fetchLiveScreenPeek() {
+  function openScreenPeekLightbox() {
+    if (!lastScreenPngB64) return;
+    openScreenLightbox(lastScreenPngB64, lastScreenCaption, lastScreenMime);
+  }
+
+  async function fetchLiveScreenPeek(opts = {}) {
     setMenuOpen(false);
+    const refreshModal = Boolean(opts.refreshModal) && !$("screen-modal")?.classList.contains("hidden");
+    const myGen = ++screenPeekGen;
     lastScreenPngB64 = "";
-    screenPrefLandscape = true;
-    syncScreenOrientation();
-    resetScreenZoom();
-    $("btn-download-screen")?.classList.add("hidden");
-    $("screen-modal").classList.remove("hidden");
-    $("screen-meta").textContent = "Capturing desktop…";
-    $("screen-img").classList.add("hidden");
-    $("screen-loading").innerHTML = '<span class="banner-spinner"></span><span>Capturing desktop…</span>';
-    $("screen-loading").classList.remove("hidden");
+    lastScreenCaption = "PC Desktop";
+    if (refreshModal) {
+      screenPrefLandscape = true;
+      syncScreenOrientation();
+      resetScreenZoom();
+      $("btn-download-screen")?.classList.add("hidden");
+      $("screen-modal").classList.remove("hidden");
+      setClippedCaption($("screen-meta"), "Capturing desktop…");
+      $("screen-img").classList.add("hidden");
+      $("screen-loading").innerHTML = '<span class="banner-spinner"></span><span>Capturing desktop…</span>';
+      $("screen-loading").classList.remove("hidden");
+    } else {
+      $("screen-modal")?.classList.add("hidden");
+      showScreenPeekLoading("Capturing desktop…");
+    }
     try {
       if (mode === "relay" && (!ws || ws.readyState !== WebSocket.OPEN || !relayHostOnline) && currentDevice) {
-        $("screen-meta").textContent = "Reconnecting to PC…";
+        if (refreshModal) setClippedCaption($("screen-meta"), "Reconnecting to PC…");
+        else showScreenPeekLoading("Reconnecting to PC…");
         await waitForRelayReady(4500);
+        if (!refreshModal && myGen !== screenPeekGen) return;
       }
       let data;
       if (mode === "relay") data = await wsRpc({ type: "screen_peek" }, 18000);
       else data = await (await api("/api/screenshot")).json();
+      if (!refreshModal && myGen !== screenPeekGen) return;
       const imgB64 = data && (data.png_b64 || data.jpeg_b64);
       if (data && data.ok && imgB64) {
         const mime = data.mime_type || (data.jpeg_b64 && !data.png_b64 ? "image/jpeg" : "image/png");
         const dims = data.screen_w && data.screen_h ? ` · ${data.screen_w}×${data.screen_h}` : "";
-        openScreenLightbox(imgB64, `${data.active_window || "Desktop"}${dims}`, mime);
+        const caption = `${data.active_window || "Desktop"}${dims}`;
+        if (refreshModal) openScreenLightbox(imgB64, caption, mime);
+        else renderScreenPeek(imgB64, caption, mime);
       } else {
-        $("screen-loading").textContent = data?.error || "Could not capture screenshot";
+        const err = data?.error || "Could not capture screenshot";
+        if (refreshModal) $("screen-loading").textContent = err;
+        else showScreenPeekError(err);
       }
     } catch (e) {
-      $("screen-loading").textContent = e.message;
+      if (!refreshModal && myGen !== screenPeekGen) return;
+      if (refreshModal) $("screen-loading").textContent = e.message;
+      else showScreenPeekError(e.message);
     }
   }
 
@@ -4407,7 +4858,7 @@
     if (!SR) return;
     try {
       previewRec = new SR();
-      previewRec.lang = safeSrLang(voiceLang);
+      previewRec.lang = "en-US";
       previewRec.continuous = true;
       previewRec.interimResults = true;
       let finalBuf = "";
@@ -4471,6 +4922,8 @@
     clearSrRestartTimer();
     clearLiveRefineTimer();
     clearFollowUpIdleTimer();
+    clearIosInterimCmdTimer();
+    clearPendingStopSafetyTimer();
     isFollowUpWindow = false;
     const post = applyPostTranscriptBuzzwords(rawText);
     if (post.aborted) {
@@ -4478,6 +4931,10 @@
       flashLed("cancel", 900);
       voiceCancelled = true;
       setRecordingUi(false);
+      if (speechRec) {
+        safeStopRec(speechRec);
+        speechRec = null;
+      }
       closeVoiceStage({ keepCancelFlash: true });
       showVoiceStatus("Cancelled", 1500);
       if (wasRunning) performPolishedInterrupt();
@@ -4812,7 +5269,22 @@
     scheduleSilenceAutoSend();
   }
 
+  function clearIosInterimCmdTimer() {
+    if (iosInterimCmdTimer) {
+      clearTimeout(iosInterimCmdTimer);
+      iosInterimCmdTimer = null;
+    }
+  }
+
+  function clearPendingStopSafetyTimer() {
+    if (pendingStopSafetyTimer) {
+      clearTimeout(pendingStopSafetyTimer);
+      pendingStopSafetyTimer = null;
+    }
+  }
+
   function handleLiveInterimUpdate(rawInterim) {
+    clearIosInterimCmdTimer();
     const rawClean = String(rawInterim || "").replace(/\s+/g, " ").trim();
     const strippedWake = voiceFromWake ? stripLeadingWakePhrase(rawClean) : { stripped: false, text: rawClean };
     const cleaned = strippedWake.stripped ? strippedWake.text : rawClean;
@@ -4839,6 +5311,38 @@
       voiceInterimBuf = quickLocalCorrect(preview.display);
       renderLiveTranscript(voiceFinalBuf, voiceInterimBuf);
       btnSendVoice?.classList.toggle("hidden", getCombinedVoiceText().length === 0);
+
+      // On iOS Safari, SFSpeechRecognizer keeps isFinal === false throughout continuous speech until stop().
+      // Commit spoken "Cancel" and "Go"/"Send" after a brief silence beat so multi-word continuations
+      // ("cancel button", "go to github") are never cut off while commands always fire reliably!
+      if (IS_IOS && k === "abort") {
+        const trig = String(preview.previewHud.cmd?.trigger || "");
+        const waitMs = /\s/.test(trig) || trig === "abort" ? 120 : 360;
+        iosInterimCmdTimer = setTimeout(() => {
+          iosInterimCmdTimer = null;
+          if (!recording || voiceCancelled || voiceSubmitted) return;
+          const wasRunning = Boolean(state?.running);
+          flashLed("cancel", 900);
+          stopVoice(true);
+          if (wasRunning) performPolishedInterrupt();
+        }, waitMs);
+        return;
+      }
+      if (IS_IOS && k === "signoff" && stripThinkingFillers(getCombinedVoiceText()).length >= 2) {
+        const trig = String(preview.previewHud.cmd?.trigger || "");
+        const waitMs = /\s/.test(trig) ? 180 : 450;
+        iosInterimCmdTimer = setTimeout(() => {
+          iosInterimCmdTimer = null;
+          if (!recording || voiceCancelled || voiceSubmitted || voiceHoldMode) return;
+          const readyPrompt = getCombinedVoiceText();
+          if (stripThinkingFillers(readyPrompt).length >= 2) {
+            voiceFinalBuf = readyPrompt;
+            voiceInterimBuf = "";
+            armSignOffSend();
+          }
+        }, waitMs);
+        return;
+      }
       return;
     }
 
@@ -4957,6 +5461,7 @@
       if (isFollowUpWindow && !getCombinedVoiceText() && !vadSpeechDetected) {
         isFollowUpWindow = false;
         clearFollowUpIdleTimer();
+        voiceStage?.classList.remove("follow-up-mode");
         voiceStageLabel.textContent = handsFree ? "HANDS-FREE · LISTENING" : "LISTENING";
         setVoiceCmdHint('Say <b>"Go"</b>, <b>"Send"</b>, or <b>"Cancel"</b>…');
         flashLed("speaking", 750);
@@ -4986,16 +5491,31 @@
     if (cancelStageCloseTimer) { clearTimeout(cancelStageCloseTimer); cancelStageCloseTimer = null; }
     if (srStartDelayTimer) { clearTimeout(srStartDelayTimer); srStartDelayTimer = null; }
 
-    // Only promote live wakeRec when triggered directly by a live "Hey Mic" wake match (opts.reuseRec).
-    // On an explicit Tap-to-Speak, stop wakeRec cleanly and start a fresh continuous=true SR!
+    // Promote live wakeRec when triggered directly by "Hey Mic" (opts.reuseRec), OR on iOS Tap-to-Speak
+    // ONLY when wakeRec has already proven it is live via onresult (wakeRecHeardResult === true).
     let promotedRec = opts.reuseRec || null;
     let promotedIdx = typeof opts.startIdx === "number" ? opts.startIdx : lastSrResultLen;
-    if (!promotedRec) {
+    let wakeSlotIdx = typeof opts.wakeSlotIdx === "number" ? opts.wakeSlotIdx : -1;
+    let wakeConsumedChars = typeof opts.wakeConsumedChars === "number" ? opts.wakeConsumedChars : 0;
+    if (!promotedRec && IS_IOS && wakeRec && wakeRecHeardResult && !opts.followUpWindow) {
+      promotedRec = wakeRec;
+      wakeRec = null;
+      wakeRecHeardResult = false;
+      promotedIdx = lastRawSlotIdx >= 0 ? lastRawSlotIdx : Math.max(0, lastSrResultLen - 1);
+      wakeSlotIdx = lastRawSlotIdx;
+      wakeConsumedChars = lastRawSlotLen;
+      if (wakeRestartTimer) { clearTimeout(wakeRestartTimer); wakeRestartTimer = null; }
+    } else if (!promotedRec) {
       stopWakeListener();
     }
 
     const hadActiveAudio = Boolean(activeAudio || activeAudioSource);
-    stopAudioPlayback();
+    const synthSpeaking = "speechSynthesis" in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending);
+    if (!IS_IOS || hadActiveAudio || synthSpeaking) {
+      stopAudioPlayback();
+    } else {
+      setSpeakingUi(false);
+    }
     releaseAudioOutputForMic();
     cancelPostReplyListenWindow();
     // Pre-warm / verify WebSocket in parallel while the user is speaking (eliminates wake-from-sleep drops!)
@@ -5021,11 +5541,13 @@
     clearWakeIdleAckTimer();
     clearSrHealthTimer();
     clearSrZombieTimer();
+    clearIosInterimCmdTimer();
+    clearPendingStopSafetyTimer();
 
     const stageLabel = isFollowUpWindow
-      ? "FOLLOW-UP · LISTENING"
+      ? "FOLLOW UP"
       : (handsFree ? "HANDS-FREE · LISTENING" : "LISTENING");
-    const stagePlaceholder = isFollowUpWindow ? "Listening for follow-up… (5s)" : "";
+    const stagePlaceholder = isFollowUpWindow ? "Speak to follow up, or stay silent" : "";
 
     const armFollowUpTimeout = () => {
       if (!isFollowUpWindow) return;
@@ -5041,7 +5563,7 @@
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    // Direct MediaRecorder fallback ONLY if browser lacks Web Speech API completely
+    // Direct MediaRecorder fallback ONLY if browser has no Web Speech API at all
     if (!SR) {
       setRecordingUi(true);
       syncWakeLock();
@@ -5056,6 +5578,8 @@
     let srZombieRecycles = 0;
 
     const fallbackToDirectRecorder = () => {
+      // Never call getUserMedia() mid-turn on iOS Safari: it poisons AVAudioSession for ~60s and disables Go/Cancel!
+      if (IS_IOS) return false;
       if (!recording || voiceCancelled || voiceSubmitted) return false;
       if (!state?.gemini_ready || !navigator.mediaDevices?.getUserMedia) return false;
       if (speechRec) {
@@ -5078,34 +5602,49 @@
       rec.onstart = () => {
         startedOnce = true;
         needsIosMicPrime = false;
+        recordSrDiag("cmd:start");
         if (!isPromoted) clearSrHealthTimer();
       };
       rec.onaudiostart = () => {
         startedOnce = true;
+        recordSrDiag("cmd:audio");
         if (!isPromoted) clearSrHealthTimer();
       };
       rec.onspeechstart = () => {
         startedOnce = true;
         srGotSpeechActivity = true;
+        recordSrDiag("cmd:speech");
         clearSrHealthTimer();
         clearSrZombieTimer();
         pulseSpeakingLight();
       };
 
       rec.onresult = (ev) => {
-        if (!recording || voiceCancelled || voiceSubmitted || speechRec !== rec) return;
+        // Accept trailing final onresult flushed right after speechRec.stop() when pendingSubmitOnEnd is true!
+        if ((!recording && !pendingSubmitOnEnd) || voiceCancelled || voiceSubmitted || speechRec !== rec) return;
         srReceivedResultInTurn = true;
         srGotSpeechActivity = true;
         startedOnce = true;
         clearSrHealthTimer();
         clearSrZombieTimer();
         lastSrResultLen = ev.results.length;
+        if (ev.results.length > 0) {
+          lastRawSlotIdx = ev.results.length - 1;
+          lastRawSlotLen = String(ev.results[lastRawSlotIdx][0].transcript || "").length;
+        }
+        recordSrDiag(`cmd:res(${ev.results.length})`);
         if (processedFinals > ev.results.length) processedFinals = 0;
         let batchFinal = "";
         let interim = "";
         let anyNewSpeech = false;
         for (let i = processedFinals; i < ev.results.length; i++) {
-          const t = dedupRepeatedPhrases(String(ev.results[i][0].transcript || "").replace(/\s+/g, " ").trim());
+          let rawSeg = String(ev.results[i][0].transcript || "");
+          if (i === wakeSlotIdx && wakeConsumedChars > 0) {
+            const sliced = sliceAfterConsumedWakePrefix(rawSeg, wakeConsumedChars, voiceFromWake);
+            rawSeg = sliced.text;
+            wakeConsumedChars = sliced.nextConsumedLen;
+          }
+          const t = dedupRepeatedPhrases(rawSeg.replace(/\s+/g, " ").trim());
           if (ev.results[i].isFinal) {
             processedFinals = i + 1;
             const norm = stripLeadingCommandFillers(t).toLowerCase();
@@ -5118,13 +5657,13 @@
             anyNewSpeech = true;
             batchFinal = batchFinal ? mergeTranscriptSegments(batchFinal, t) : t;
           } else if (t) {
-            // Merge multiple cumulative Android interim slots instead of concatenating duplicates
+            // Merge multiple cumulative Android/iOS interim slots instead of concatenating duplicates
             interim = interim ? mergeTranscriptSegments(interim, t) : t;
           }
         }
         if (batchFinal) {
           processFinalVoiceChunk(batchFinal);
-          if (!recording || voiceCancelled || voiceSubmitted || speechRec !== rec) return;
+          if ((!recording && !pendingSubmitOnEnd) || voiceCancelled || voiceSubmitted || speechRec !== rec) return;
         }
         // Drop interim completely if it's already covered by voiceFinalBuf (Android Chrome duplicate tail)
         if (interim && voiceFinalBuf) {
@@ -5133,23 +5672,18 @@
             interim = "";
           }
         }
+        if (pendingSubmitOnEnd) {
+          voiceInterimBuf = quickLocalCorrect(interim);
+          return;
+        }
         if (anyNewSpeech || interim) pulseSpeakingLight();
         handleLiveInterimUpdate(interim);
       };
 
       rec.onerror = (e) => {
         if (speechRec !== rec || voiceCancelled || voiceSubmitted) return;
+        recordSrDiag(`cmd:err(${e.error || "?"})`);
         if (e.error === "no-speech" || e.error === "aborted") {
-          return;
-        }
-        if (!srReceivedResultInTurn && e.error === "language-not-supported" && !srForceEn) {
-          srForceEn = true;
-          safeStopRec(rec);
-          speechRec = null;
-          srStartDelayTimer = setTimeout(() => {
-            srStartDelayTimer = null;
-            if (recording && !voiceCancelled && !voiceSubmitted && !speechRec) startRecognitionInstance();
-          }, 220);
           return;
         }
         if (!srReceivedResultInTurn && (e.error === "audio-capture" || e.error === "service-not-allowed" || e.error === "network" || e.error === "language-not-supported")) {
@@ -5158,17 +5692,31 @@
         if (e.error === "not-allowed" || e.error === "service-not-allowed") {
           clearSrHealthTimer();
           clearSrZombieTimer();
+          clearPendingStopSafetyTimer();
+          if (voiceFinalBuf.trim() || voiceInterimBuf.trim()) {
+            finalizeAndSendVoice(getCombinedVoiceText());
+            return;
+          }
           setRecordingUi(false);
           closeVoiceStage();
-          showVoiceStatus("Microphone permission blocked", 3500, "error");
+          showVoiceStatus(
+            e.error === "service-not-allowed" && IS_IOS
+              ? "Tap the mic button once more to speak"
+              : "Microphone permission blocked",
+            3200,
+            "error"
+          );
         }
       };
 
       rec.onend = () => {
         if (speechRec !== rec) return;
         speechRec = null;
+        recordSrDiag("cmd:end");
         clearSrHealthTimer();
         clearSrZombieTimer();
+        clearIosInterimCmdTimer();
+        clearPendingStopSafetyTimer();
         if (voiceCancelled || voiceSubmitted) {
           if (voiceCancelled) closeVoiceStage();
           return;
@@ -5191,9 +5739,8 @@
           return;
         }
 
-        // If mobile SR ended almost immediately with zero audio (common right after TTS on Android & iOS),
-        // recycle once cleanly, then fall back seamlessly to direct MediaRecorder!
-        if ((IS_IOS || IS_ANDROID) && !srReceivedResultInTurn && Date.now() - voiceStartTs < 2500) {
+        // If Android SR ended almost immediately with zero audio right after TTS, recycle once cleanly
+        if (IS_ANDROID && !srReceivedResultInTurn && Date.now() - voiceStartTs < 2500) {
           if (srZombieRecycles >= 1 && fallbackToDirectRecorder()) return;
           srZombieRecycles++;
         }
@@ -5204,6 +5751,8 @@
           srRestartTimer = null;
           if (!recording || voiceCancelled || voiceSubmitted) return;
           try {
+            wakeSlotIdx = -1;
+            wakeConsumedChars = 0;
             startRecognitionInstance();
             scheduleSilenceAutoSend();
           } catch (_) {
@@ -5213,62 +5762,65 @@
               closeVoiceStage();
             }
           }
-        }, IS_IOS ? 220 : (IS_ANDROID ? 200 : 120));
+        }, IS_IOS ? 180 : (IS_ANDROID ? 200 : 120));
       };
     };
 
-    // Start SpeechRecognition cleanly with both startup health + post-TTS zombie speech detection!
+    // Start SpeechRecognition cleanly (100% synchronous inside user gesture on iOS Safari!)
     const startRecognitionInstance = () => {
       if (!recording || voiceCancelled || voiceSubmitted) return;
       releaseAudioOutputForMic();
       const rec = new SR();
-      rec.lang = safeSrLang(voiceLang);
+      rec.lang = "en-US";
       rec.continuous = true;
       rec.interimResults = true;
       lastSrResultLen = 0;
+      lastRawSlotIdx = -1;
+      lastRawSlotLen = 0;
       startedOnce = false;
       srGotSpeechActivity = false;
       attachCommandHandlers(rec, 0, false);
       try {
         rec.start();
-        // Stage 1: If browser silently refuses to open SR within 1.4s, recycle or fall back to direct MediaRecorder
-        clearSrHealthTimer();
-        srHealthTimer = setTimeout(() => {
-          srHealthTimer = null;
-          if (!recording || voiceCancelled || voiceSubmitted || speechRec !== rec) return;
-          if (!startedOnce && !srReceivedResultInTurn) {
-            if (!fallbackToDirectRecorder()) {
-              safeStopRec(rec);
-              speechRec = null;
-              startRecognitionInstance();
-            }
-          }
-        }, 1400);
-
-        // Stage 2: Back-to-back zombie-SR detector (fires if onstart fired after TTS/previous SR,
-        // but mobile OS kept the mic muted so zero onspeechstart/onresult ever arrived!)
-        clearSrZombieTimer();
-        const recentAudioOrSr = (Date.now() - lastAudioStopAt < 12000) || (Date.now() - lastSrStopTs < 12000) || hadActiveAudio;
-        if (!isFollowUpWindow && (IS_ANDROID || IS_IOS || recentAudioOrSr)) {
-          srZombieTimer = setTimeout(() => {
-            srZombieTimer = null;
+        recordSrDiag("cmd:arm");
+        // NEVER run timer-based abort/restart watchdogs on iOS Safari: aborting a gesture-started
+        // webkitSpeechRecognition inside setTimeout forfeits Safari's user gesture and kills the mic!
+        if (!IS_IOS) {
+          clearSrHealthTimer();
+          srHealthTimer = setTimeout(() => {
+            srHealthTimer = null;
             if (!recording || voiceCancelled || voiceSubmitted || speechRec !== rec) return;
-            if (srReceivedResultInTurn || srGotSpeechActivity || getCombinedVoiceText().length > 0) return;
-            if (srZombieRecycles === 0) {
-              srZombieRecycles++;
-              safeStopRec(rec);
-              speechRec = null;
-              srStartDelayTimer = setTimeout(() => {
-                srStartDelayTimer = null;
-                if (recording && !voiceCancelled && !voiceSubmitted && !speechRec) {
-                  startRecognitionInstance();
-                }
-              }, IS_ANDROID ? 220 : 140);
-            } else {
-              // Recycled SR STILL received zero speech after TTS -> switch seamlessly to direct MediaRecorder!
-              fallbackToDirectRecorder();
+            if (!startedOnce && !srReceivedResultInTurn) {
+              if (!fallbackToDirectRecorder()) {
+                safeStopRec(rec);
+                speechRec = null;
+                startRecognitionInstance();
+              }
             }
-          }, recentAudioOrSr ? 2400 : 3400);
+          }, 1400);
+
+          clearSrZombieTimer();
+          const recentAudioOrSr = (Date.now() - lastAudioStopAt < 12000) || (Date.now() - lastSrStopTs < 12000) || hadActiveAudio;
+          if (!isFollowUpWindow && (IS_ANDROID || recentAudioOrSr)) {
+            srZombieTimer = setTimeout(() => {
+              srZombieTimer = null;
+              if (!recording || voiceCancelled || voiceSubmitted || speechRec !== rec) return;
+              if (srReceivedResultInTurn || srGotSpeechActivity || getCombinedVoiceText().length > 0) return;
+              if (srZombieRecycles === 0) {
+                srZombieRecycles++;
+                safeStopRec(rec);
+                speechRec = null;
+                srStartDelayTimer = setTimeout(() => {
+                  srStartDelayTimer = null;
+                  if (recording && !voiceCancelled && !voiceSubmitted && !speechRec) {
+                    startRecognitionInstance();
+                  }
+                }, IS_ANDROID ? 220 : 140);
+              } else {
+                fallbackToDirectRecorder();
+              }
+            }, recentAudioOrSr ? 2400 : 3400);
+          }
         }
       } catch (_) {
         speechRec = null;
@@ -5309,7 +5861,8 @@
         const ackLine = wakeAcks[Math.floor(Math.random() * wakeAcks.length)];
         voiceStageLabel.textContent = `${getAgentName().toUpperCase()} · READY`;
         if (!showTeleprompt) showVoiceSignal(ackLine, "listening", 2600);
-        if (autoSpeak) {
+        // On iOS Safari, NEVER stop the live gesture-backed SpeechRecognition or play a clip over it!
+        if (autoSpeak && !IS_IOS) {
           const prevRec = speechRec;
           if (prevRec) { safeStopRec(prevRec); speechRec = null; }
           playVoiceBankClip("wake_idle", {
@@ -5327,28 +5880,29 @@
           });
           return;
         }
-        if (IS_IOS && !srReceivedResultInTurn && speechRec) {
-          const oldR = speechRec;
-          safeStopRec(oldR);
-          speechRec = null;
-          startRecognitionInstance();
-        }
       }, 2400);
     }
 
     if (promotedRec) {
+      if (lastSrResultLen === 0 && promotedIdx > 0) lastSrResultLen = promotedIdx + 1;
+      if (wakeSlotIdx >= 0) {
+        lastRawSlotIdx = wakeSlotIdx;
+        lastRawSlotLen = wakeConsumedChars;
+      }
       attachCommandHandlers(promotedRec, promotedIdx, true);
-      // Guard on ALL platforms: if a promoted wake recognizer stalls with zero new audio, restart fresh fast!
-      clearSrHealthTimer();
-      srHealthTimer = setTimeout(() => {
-        srHealthTimer = null;
-        if (!recording || voiceCancelled || voiceSubmitted || speechRec !== promotedRec) return;
-        if (!srReceivedResultInTurn && getCombinedVoiceText().length === 0) {
-          safeStopRec(promotedRec);
-          speechRec = null;
-          startRecognitionInstance();
-        }
-      }, 1100);
+      recordSrDiag("cmd:promoted");
+      if (!IS_IOS) {
+        clearSrHealthTimer();
+        srHealthTimer = setTimeout(() => {
+          srHealthTimer = null;
+          if (!recording || voiceCancelled || voiceSubmitted || speechRec !== promotedRec) return;
+          if (!srReceivedResultInTurn && getCombinedVoiceText().length === 0) {
+            safeStopRec(promotedRec);
+            speechRec = null;
+            startRecognitionInstance();
+          }
+        }, 1800);
+      }
       return;
     }
 
@@ -5377,6 +5931,8 @@
     clearWakeIdleAckTimer();
     clearSrHealthTimer();
     clearSrZombieTimer();
+    clearIosInterimCmdTimer();
+    clearPendingStopSafetyTimer();
     if (srStartDelayTimer) { clearTimeout(srStartDelayTimer); srStartDelayTimer = null; }
     voiceCancelled = Boolean(cancel);
     setRecordingUi(false);
@@ -5388,9 +5944,14 @@
       if (speechRec) {
         const liveRec = speechRec;
         speechRec = null;
-        if (autoWakeUp && !typingOpen && !activeAudio) {
-          // UNIFIED LIVE DEMOTION: Keep the live SR session running straight back in Voice Wake mode!
-          bindWakeHandlers(liveRec, lastSrResultLen);
+        // Only demote liveRec back into Voice Wake if it has actually proven alive (never demote an untested/zombie SR on iOS!)
+        if (autoWakeUp && !typingOpen && !activeAudio && (!IS_IOS || srReceivedResultInTurn || voiceFromWake)) {
+          const floorIdx = lastRawSlotIdx >= 0 ? lastRawSlotIdx : Math.max(0, lastSrResultLen - 1);
+          bindWakeHandlers(liveRec, floorIdx, {
+            alreadyLive: true,
+            consumedSlotIdx: lastRawSlotIdx,
+            consumedChars: lastRawSlotLen,
+          });
         } else {
           safeStopRec(liveRec);
         }
@@ -5419,8 +5980,21 @@
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
       mediaRecorder.stop();
     } else if (speechRec) {
+      const closingRec = speechRec;
       pendingSubmitOnEnd = true;
-      try { speechRec.stop(); } catch (_) {
+      // Safety net for iOS WebKit where rec.stop() can hang without firing onend
+      pendingStopSafetyTimer = setTimeout(() => {
+        pendingStopSafetyTimer = null;
+        if (!pendingSubmitOnEnd || voiceSubmitted || voiceCancelled) return;
+        pendingSubmitOnEnd = false;
+        if (speechRec === closingRec) {
+          safeStopRec(closingRec);
+          speechRec = null;
+        }
+        finalizeAndSendVoice(getCombinedVoiceText());
+      }, 900);
+      try { closingRec.stop(); } catch (_) {
+        clearPendingStopSafetyTimer();
         pendingSubmitOnEnd = false;
         closeVoiceStage();
       }
@@ -5429,9 +6003,11 @@
     }
   }
 
-  // --- Wire UI (Dual Orb: Tap = Listen/GO, Hold >400ms = Push-to-Talk) ---
+  // --- Wire UI (Dual Orb: Tap = Listen/GO, Hold >400ms = Push-to-Talk on non-iOS) ---
+  // On iOS Safari, starting SpeechRecognition inside a 400ms pointerdown setTimeout forfeits
+  // transient user activation and creates a deaf mic; always start on genuine click/touchend!
   btnMic.addEventListener("pointerdown", () => {
-    if (recording) return;
+    if (recording || IS_IOS) return;
     if (orbHoldTimer) clearTimeout(orbHoldTimer);
     orbPushToTalk = false;
     orbHoldTimer = setTimeout(() => {
@@ -5464,9 +6040,57 @@
 
   btnCancelVoice.onclick = () => stopVoice(true);
   if (btnSendVoice) btnSendVoice.onclick = () => stopVoice(false);
+  function unlockReplySpeaker() {
+    const ctx = getSharedAudioCtx();
+    if (!ctx) return;
+    try { ctx.resume(); } catch (_) {}
+    try {
+      const silentBuf = ctx.createBuffer(1, 1, 22050);
+      const s = ctx.createBufferSource();
+      s.buffer = silentBuf;
+      s.connect(ctx.destination);
+      s.start(0);
+    } catch (_) {}
+  }
+
+  function playCachedReplyNow() {
+    if (!lastReplyBuffer) return false;
+    const ctx = getSharedAudioCtx();
+    if (!ctx || ctx.state !== "running") return false;
+    stopWakeListener();
+    stopAudioPlayback();
+    const myGen = audioPlaybackGen;
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = lastReplyBuffer;
+      src.connect(ctx.destination);
+      src.onended = () => {
+        if (myGen !== audioPlaybackGen) return;
+        activeAudio = null;
+        activeAudioSource = null;
+        lastAudioStopAt = Date.now();
+        setSpeakingUi(false);
+        setTimeout(syncWakeListener, IS_IOS ? 1050 : 500);
+      };
+      activeAudioSource = src;
+      activeAudio = { pause: () => { try { src.stop(); } catch (_) {} }, currentTime: 0 };
+      setSpeakingUi(true);
+      src.start(0);
+      return true;
+    } catch (_) {
+      activeAudio = null;
+      activeAudioSource = null;
+      setSpeakingUi(false);
+      return false;
+    }
+  }
+
   if (btnRespeakReply) {
+    btnRespeakReply.addEventListener("pointerdown", unlockReplySpeaker);
     btnRespeakReply.onclick = () => {
       if (!lastReplyText) return;
+      unlockReplySpeaker();
+      if (playCachedReplyNow()) return;
       speakText(lastReplyText, { preloadedAudio: lastReplyAudio });
     };
   }
@@ -5495,7 +6119,7 @@
     if (state?.history?.length) startNewSession("manual");
   };
 
-  $("btn-history").onclick = () => {
+  function openHistoryModal() {
     setMenuOpen(false);
     activeArchiveId = null;
     historySearchQuery = "";
@@ -5503,7 +6127,9 @@
     if (hs) hs.value = "";
     renderHistoryModal();
     $("history-modal").classList.remove("hidden");
-  };
+  }
+  $("btn-history").onclick = openHistoryModal;
+  if ($("btn-dock-history")) $("btn-dock-history").onclick = openHistoryModal;
   if ($("history-search")) {
     $("history-search").addEventListener("input", (e) => {
       historySearchQuery = e.target.value || "";
@@ -5614,10 +6240,15 @@
   if (btnWakeToggle) btnWakeToggle.onclick = toggleAutoWakeUp;
   if (btnDockWake) btnDockWake.onclick = toggleAutoWakeUp;
 
-  $("btn-screen").onclick = fetchLiveScreenPeek;
-  if (btnDockScreen) btnDockScreen.onclick = fetchLiveScreenPeek;
-  $("btn-refresh-screen").onclick = fetchLiveScreenPeek;
-  $("btn-close-screen").onclick = () => $("screen-modal").classList.add("hidden");
+  $("btn-screen").onclick = () => toggleLiveScreenPeek();
+  if (btnDockScreen) btnDockScreen.onclick = () => toggleLiveScreenPeek();
+  $("btn-refresh-screen").onclick = () => fetchLiveScreenPeek({ refreshModal: true });
+  $("btn-close-screen").onclick = () => {
+    $("screen-modal").classList.add("hidden");
+    if (lastScreenPngB64) renderScreenPeek(lastScreenPngB64, lastScreenCaption, lastScreenMime);
+  };
+  $("btn-close-screen-peek")?.addEventListener("click", hideScreenPeek);
+  $("btn-open-screen-peek")?.addEventListener("click", openScreenPeekLightbox);
   $("btn-download-screen").onclick = () => {
     if (!lastScreenPngB64) return;
     const ext = lastScreenMime.includes("jpeg") ? "jpg" : "png";
@@ -5641,7 +6272,6 @@
   }
   $("btn-settings").onclick = () => openSettingsModal(false);
 
-  // Visual PC Workspace Folder Browser (Option A)
   let folderBrowsePath = "";
   async function loadFolderBrowser(targetPath = "") {
     const listEl = $("folder-list");
@@ -5750,35 +6380,23 @@
     syncWakeListener();
   };
 
-  async function setWebVoicePrefs(nextGender, nextTone, nextLang = voiceLang) {
+  async function setWebVoicePrefs(nextGender, nextTone) {
     voiceGender = nextGender === "male" ? "male" : "female";
     voiceTone = nextTone === "upbeat" ? "upbeat" : "calm";
-    srForceEn = false;
-    voiceLang = String(nextLang || "en-US").trim() || "en-US";
     localStorage.setItem("vh_voice_gender", voiceGender);
     localStorage.setItem("vh_voice_tone", voiceTone);
-    localStorage.setItem("vh_voice_lang", voiceLang);
     syncVoiceSettingsUi();
     if (mode === "relay") {
-      relaySend({ type: "update_profile", tts_gender: voiceGender, tts_tone: voiceTone, voice_lang: voiceLang }).catch(() => {});
-    } else {
-      api("/api/profile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voice_lang: voiceLang }),
-      }).catch(() => {});
+      relaySend({ type: "update_profile", tts_gender: voiceGender, tts_tone: voiceTone }).catch(() => {});
     }
     // Warm up the cached Gemini HD voice bank for the newly selected voice/tone!
     ensureGeminiVoiceBank(false);
-    const langSel = $("voice-lang-select");
-    const langLabel = langSel?.selectedOptions?.[0]?.textContent || voiceLang;
-    showVoiceStatus(`Voice: ${voiceGender === "male" ? "Male" : "Female"} · ${voiceTone === "upbeat" ? "Upbeat" : "Calm"} · ${langLabel}`, 1800);
+    showVoiceStatus(`Voice: ${voiceGender === "male" ? "Male" : "Female"} · ${voiceTone === "upbeat" ? "Upbeat" : "Calm"}`, 1600);
   }
-  if ($("btn-voice-female")) $("btn-voice-female").onclick = () => setWebVoicePrefs("female", voiceTone, voiceLang);
-  if ($("btn-voice-male")) $("btn-voice-male").onclick = () => setWebVoicePrefs("male", voiceTone, voiceLang);
-  if ($("btn-tone-calm")) $("btn-tone-calm").onclick = () => setWebVoicePrefs(voiceGender, "calm", voiceLang);
-  if ($("btn-tone-upbeat")) $("btn-tone-upbeat").onclick = () => setWebVoicePrefs(voiceGender, "upbeat", voiceLang);
-  if ($("voice-lang-select")) $("voice-lang-select").onchange = (e) => setWebVoicePrefs(voiceGender, voiceTone, e.target.value);
+  if ($("btn-voice-female")) $("btn-voice-female").onclick = () => setWebVoicePrefs("female", voiceTone);
+  if ($("btn-voice-male")) $("btn-voice-male").onclick = () => setWebVoicePrefs("male", voiceTone);
+  if ($("btn-tone-calm")) $("btn-tone-calm").onclick = () => setWebVoicePrefs(voiceGender, "calm");
+  if ($("btn-tone-upbeat")) $("btn-tone-upbeat").onclick = () => setWebVoicePrefs(voiceGender, "upbeat");
   if ($("btn-teleprompt-clean")) {
     $("btn-teleprompt-clean").onclick = () => {
       showTeleprompt = false;
@@ -5805,6 +6423,7 @@
       const sample = voiceTone === "upbeat"
         ? "Hey! I'm Mic, connected to your PC and ready to roll!"
         : "Hello. I'm Mic, connected to your PC and ready whenever you are.";
+      await ensureAudioCtxRunning();
       await speakText(sample, { gender: voiceGender, tone: voiceTone });
       btn.disabled = false;
       btn.textContent = "Preview";
@@ -5834,7 +6453,6 @@
         wake_words: nextWake,
         tts_gender: voiceGender,
         tts_tone: voiceTone,
-        voice_lang: voiceLang,
       });
       if (w && w.trim()) await relaySend({ type: "select", workspace: w });
       $("settings-modal").classList.add("hidden");
