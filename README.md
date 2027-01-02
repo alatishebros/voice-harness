@@ -1,125 +1,65 @@
-<p align="center">
-  <img src="web/og-image.jpg" alt="Voice Harness — Talk to your Mac or PC from anywhere" width="840" />
-</p>
+# Voice Harness
 
-<h1 align="center">Voice Harness</h1>
+[![Apple App Store](https://img.shields.io/badge/App%20Store-Mic%20by%20Voice%20Harness-000000?logo=apple&logoColor=white)](https://apps.apple.com/us/app/mic-by-voice-harness/id6852543895)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Voice%20Harness%20Desktop%20App-0078D4?logo=microsoft&logoColor=white)](https://apps.microsoft.com/detail/9P2NM0M5PDWX)
+[![Website](https://img.shields.io/badge/Web%20Mic-mic.voiceharness.ai-10b981)](https://mic.voiceharness.ai)
 
-<p align="center">
-  <strong>Talk to Claude, Gemini, OpenAI, DeepSeek, Grok, or local Ollama on your Mac or PC from your phone.</strong><br/>
-  Grab a live screenshot, steer running agents &amp; apps hands-free, and pay $0 with your own key — zero-knowledge end-to-end encrypted.
-</p>
+**Voice-command your AI coding agents, CLI harnesses, and desktop tools — like Antigravity, Blender, and Claude Code — on your Mac or Windows PC from your phone, end-to-end encrypted.**
 
-<p align="center">
-  <a href="https://voiceharness.ai"><img src="https://img.shields.io/badge/Website-voiceharness.ai-34d399?style=flat-square" alt="Website" /></a>
-  <a href="https://apps.apple.com/us/app/mic-by-voice-harness/id6852543895"><img src="https://img.shields.io/badge/App%20Store-iOS%20Live-000000?style=flat-square&logo=apple" alt="Download on the App Store" /></a>
-  <a href="https://voiceharness.ai/download"><img src="https://img.shields.io/badge/Download-Mac%20%C2%B7%20Windows%20%C2%B7%20Mobile-10b981?style=flat-square" alt="Download" /></a>
-  <a href="https://x.com/VoiceHarnessApp"><img src="https://img.shields.io/badge/X-@VoiceHarnessApp-111111?style=flat-square" alt="X" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square" alt="License: AGPL-3.0" /></a>
-</p>
+Voice Harness connects **Mic by Voice Harness** (iOS App Store, Android, or `mic.voiceharness.ai` Web PWA) to the lightweight **Voice Harness Desktop App** (Microsoft Store, Apple-notarized macOS `.dmg`, or portable Windows `.zip`) over a **zero-knowledge AES-256-GCM encrypted relay** — **$0 with your own AI API key (BYOK)** or instant free cloud trial.
 
 ---
 
-## Why Voice Harness?
+## Downloads
 
-Every desktop AI coding & automation workflow breaks the second you walk away from your keyboard.
-
-**Voice Harness** pairs your **Mac or Windows PC** with **Mic** on your phone (iOS, Android, or mobile browser) over a **blind, zero-knowledge AES-256-GCM encrypted relay** — so you can check builds, steer Claude Code / Cursor / Codex, inspect your terminal, grab a live desktop screenshot, or run everyday commands from the couch, kitchen, or anywhere.
-
-### Key Capabilities
-- **Bring Your Own Key (BYOK) or 100% Local AI:** Works with **Anthropic Claude**, **Google Gemini**, **OpenAI**, **DeepSeek**, **xAI Grok**, and **Ollama** (zero cloud cost, 100% local).
-- **Zero-Knowledge End-to-End Encryption:** Keys are derived independently on your phone and computer via `PBKDF2-HMAC-SHA256` from your `(Device ID, Pairing PIN)`. The relay only forwards opaque `AES-256-GCM` ciphertext and never sees your prompts, transcripts, audio, code, or screenshots. Audit it yourself in [`e2ee.py`](e2ee.py) and [`mobile/src/crypto/e2ee.ts`](mobile/src/crypto/e2ee.ts).
-- **API Keys Never Leave Your Computer:** Provider keys stay strictly on your own Mac/PC with user-only permissions.
-- **Live Desktop Vision & Screen Peek:** Pull an encrypted screenshot or stream a live view of your computer straight to your phone.
-- **Built for Real Speech:** Hands-free **"Hey Mic"** voice wake, natural mid-sentence edit/cancel buzzwords, natural HD AI voice playback with 1-tap **Stop Speaking**, and persistent conversation history.
-- **Safety Controls:** One-click **Monitor Mode** (read-only view, no writes), interactive PC approval prompts for destructive actions, and 1-click device/PIN revocation.
+- **iPhone & iPad (iOS):** [Download on the Apple App Store](https://apps.apple.com/us/app/mic-by-voice-harness/id6852543895)
+- **Windows 10 / 11 (Microsoft Verified):** [Get it on Microsoft Store](https://apps.microsoft.com/detail/9P2NM0M5PDWX) · [Portable `.zip`](https://voiceharness.ai/download)
+- **macOS (Apple Verified & Notarized):** [Apple Silicon & Intel `.dmg`](https://voiceharness.ai/download)
+- **Android & Any Browser:** [Open Web Mic (`mic.voiceharness.ai`)](https://mic.voiceharness.ai)
 
 ---
 
-## Get Started in 60 Seconds
+## Highlights
 
-### Option 1 — Official Pre-Built Apps (Fastest)
-- **Desktop Host (Windows & macOS Apple Silicon / Intel):** [voiceharness.ai/download](https://voiceharness.ai/download)
-- **Phone Web App (Instant PWA, works in Safari & Chrome):** [mic.voiceharness.ai](https://mic.voiceharness.ai)
-- Native iOS & Android builds available via [voiceharness.ai/download](https://voiceharness.ai/download).
+- **Pure-Black Minimalist Voice UI:** Single reactive voice orb, hands-free `"Hey Mic"` wake summon, spoken `"Go"` / `"Send"` / `"Cancel"` controls, inline Desktop View screenshot peek (with horizontal zoomable lightbox), visual PC folder browser, and searchable conversation History.
+- **Multilingual Voice (15 Languages):** Supports English (US/UK/Nigeria), Yoruba, German, Dutch, Spanish, French, Italian, Portuguese, Hindi, Japanese, Korean, Chinese, and Arabic with natural neural TTS.
+- **Bring Your Own Key (BYOK) + Instant Free Trial:** Connect **Google Gemini**, **OpenAI**, **Anthropic Claude**, **DeepSeek**, **xAI Grok**, or **Ollama (100% free local AI)** — or start immediately with 5 free cloud trial prompts and 10 free prompts/day with an account.
+- **Zero-Knowledge End-to-End Encryption (AES-256-GCM):** Keys are derived independently on PC & Phone via PBKDF2-SHA256 from `(Device ID, PIN)`. The relay only forwards opaque ciphertext and never sees your PIN, prompts, audio, code, or screenshots.
+- **QR Code + 9-Digit Device ID & PIN Pairing:** Scan the PC Desktop App QR code (`/#connect?id=...&pin=...`, PIN stays in the URL hash fragment) or enter your Device ID + Pairing PIN. Zero port-forwarding.
 
-### Option 2 — Run From Source
+---
 
-#### 1. Desktop Host (Python 3.11+)
+## Run From Source
+
+### Desktop Host (Windows / macOS / Linux)
 ```bash
-git clone https://github.com/alatishebros/voice-harness.git
-cd voice-harness
-pip install -r requirements.txt -r requirements-desktop.txt
+pip install -r requirements.txt
 python host_gui.py
 ```
-On startup, either activate the instant trial or expand **Bring your own API key ▾** to connect Gemini, Claude, OpenAI, DeepSeek, Grok, or local Ollama, then scan the QR code from your phone.
 
-#### 2. Self-Host Your Own Blind Relay (Optional)
-Prefer not to use the hosted edge relay? Run your own blind WebSocket relay anywhere:
-
+### Direct Local Mode (Single PC, No Relay)
 ```bash
-# Local / VPS
-python relay.py --host 0.0.0.0 --port 8788
+pip install -r requirements.txt
+python server.py --tunnel
+```
+- Local `127.0.0.1` tabs open directly (proxy-safe localhost auto-trust).
+- Remote phones scan `http://127.0.0.1:8787/pair` to pair securely over HTTPS.
 
-# Or via Docker
-docker build -f Dockerfile.relay -t voiceharness-relay .
-docker run -p 8788:8788 voiceharness-relay
-```
-Then point your desktop host to your relay:
-```bash
-python host_agent.py --relay wss://your-relay.example.com/ws/host
-```
-Deployment configs for Fly.io (`fly.toml`) and Render (`render.yaml`) are included out of the box.
-
-#### 3. Mobile App (React Native / Expo)
-```bash
-cd mobile
-npm install
-npx expo start
-```
-See [`mobile/README.md`](mobile/README.md) for iOS & Android native build instructions.
+### Build Desktop Installers
+- **Windows:** `build_exe.bat` → outputs `--onedir` bundle at `dist\VoiceHarnessHost\VoiceHarnessHost.exe`.
+- **macOS (`.dmg`):** `./build_dmg.sh` → outputs `dist/VoiceHarness-macOS-arm64.dmg` or `x86_64.dmg`.
+- **Automated Cloud Builds:** [`.github/workflows/build-desktop.yml`](.github/workflows/build-desktop.yml).
 
 ---
 
-## Architecture & Security Model
-
-```text
-┌────────────────────────────┐          AES-256-GCM Ciphertext          ┌──────────────────────────────┐
-│  Phone (iOS / Android/PWA) │ ◄────── Blind WebSocket Relay ────────►  │  Your Mac / Windows PC Host  │
-│  • Mic voice capture       │   (Zero-knowledge: sees ciphertext only) │  • Holds your AI API keys    │
-│  • E2EE encrypt/decrypt    │                                          │  • Runs Claude/Gemini/Ollama │
-│  • Live screen viewer      │                                          │  • Local tools + screenshots │
-└────────────────────────────┘                                          └──────────────────────────────┘
-```
-
-- **Desktop E2EE:** [`e2ee.py`](e2ee.py)
-- **Mobile E2EE:** [`mobile/src/crypto/e2ee.ts`](mobile/src/crypto/e2ee.ts)
-- **Web PWA Client:** [`web/app.js`](web/app.js)
-- **Desktop Host & Agent Runtime:** [`host_gui.py`](host_gui.py), [`host_agent.py`](host_agent.py), [`providers.py`](providers.py), [`adapters.py`](adapters.py)
-- **Self-Hostable Relay:** [`relay.py`](relay.py)
-
-Found a security issue? Please review [`SECURITY.md`](SECURITY.md) before opening a public issue.
+## Mobile App (iOS & Android — React Native / Expo)
+Located in [mobile/](mobile/):
+- Pure-black minimalist Voice UI with reactive Voice Orb, native QR scanner, haptic feedback, Keychain/Keystore PC vault, visual PC folder browser, history search, and byte-identical AES-256-GCM E2EE.
 
 ---
 
-## Running Tests
-
+## Run Tests
 ```bash
 python tests/test_voiceharness.py
 python tests/test_relay_e2ee.py
-cd mobile && npx tsc --noEmit
 ```
-
----
-
-## Building Desktop Installers
-
-- **Windows:** Run `build_exe.bat` (PyInstaller `--onedir` bundle; optional Inno Setup script in `installer.iss`).
-- **macOS (`.dmg`):** Run `./build_dmg.sh` on macOS (supports Apple Silicon & Intel).
-
----
-
-## License
-
-Voice Harness is licensed under the **GNU Affero General Public License v3.0 ([AGPL-3.0](LICENSE))**.
-
-You are free to inspect, run, modify, and self-host Voice Harness. If you run a modified version as a network service for others, you must make the source code of your modifications available under AGPL-3.0. For commercial licensing inquiries, contact **support@voiceharness.ai**.

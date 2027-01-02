@@ -184,12 +184,23 @@
       font-size: 15.5px;
       letter-spacing: -0.02em;
     }
-    .brand-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, var(--accent), var(--cyan));
-      box-shadow: 0 0 14px rgba(52, 211, 153, 0.7);
+    .brand-logo {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      object-fit: cover;
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      box-shadow: 0 0 14px rgba(52, 211, 153, 0.25);
+      flex-shrink: 0;
+    }
+    .hero-logo {
+      width: 64px;
+      height: 64px;
+      border-radius: 16px;
+      object-fit: cover;
+      border: 1px solid rgba(52, 211, 153, 0.38);
+      box-shadow: 0 0 36px rgba(52, 211, 153, 0.28), 0 12px 32px rgba(0, 0, 0, 0.65);
+      margin-bottom: 20px;
     }
     .nav-links {
       display: flex;
@@ -454,7 +465,7 @@
   <header>
     <nav class="nav">
       <a class="brand" href="/">
-        <span class="brand-dot"></span>
+        <img class="brand-logo" src="/icon-192.png" alt="Voice Harness logo" width="28" height="28" />
         <span>Voice Harness</span>
       </a>
       <div class="nav-links">
@@ -467,6 +478,7 @@
 
   <main class="wrap">
     <section class="hero">
+      <img class="hero-logo" src="/icon-192.png" alt="Voice Harness" width="64" height="64" />
       <div class="kicker">MEET MIC BY VOICE HARNESS · ZERO-KNOWLEDGE VOICE AI</div>
       <h1>Voice Harness.<br/>Talk to your PC from anywhere.</h1>
       <p>

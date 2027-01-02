@@ -10,6 +10,14 @@ desktop_ui_profile/
 voice_cache/
 config.json
 
+# Internal handover docs & private deployment configs (NEVER commit to public repo!)
+HANDOFF*.md
+HANDOVER*.md
+SITREP*.md
+PENDING_UPDATES.md
+mobile/eas.json
+cloudflare-relay/
+
 # Python & PyInstaller build artifacts
 __pycache__/
 *.py[cod]

@@ -32,6 +32,7 @@ from aiohttp import ClientSession, ClientTimeout, TCPConnector, WSMsgType
 import desktop_gui
 from adapters import HarnessSession, discover_harnesses, load_dotenv_file, pick_best_harness
 from e2ee import decrypt_json, derive_key, e2ee_available, encrypt_json
+from providers import apply_ai_config_to_env, load_ai_config, managed_api_post, save_ai_config
 from relay import hash_host_secret, hash_pin
 from server import DATA_DIR, HISTORY_FILE, load_archives, load_config, restrict_file_permissions, save_archives, save_config
 from voice_engine import VoiceEngine, extract_repo_vocabulary
@@ -165,6 +166,8 @@ class HostAgent:
         self.app_version: str = ""
 
     def state_payload(self) -> Dict[str, Any]:
+        ai_cfg = load_ai_config(APP_DIR)
+        is_managed = str(ai_cfg.get("provider") or "").lower() in ("managed", "trial")
         return {
             "device_id": self.device_id,
             "device_name": self.device_name,
@@ -174,6 +177,8 @@ class HostAgent:
             "running": self.session.running,
             "awaiting_approval": self.session.awaiting_approval,
             "gemini_ready": self.voice.gemini_ready,
+            "is_managed": is_managed,
+            "account_email": str(ai_cfg.get("account_email") or "").strip(),
             "auto_summarize": bool(self.cfg.get("auto_summarize", True)),
             "auto_speak": bool(self.cfg.get("auto_speak", True)),
             "tts_voice": self.voice.tts_voice,
@@ -655,6 +660,76 @@ class HostAgent:
             await self._send({"type": "state_update", "state": self.state_payload()})
             return
 
+        if kind == "managed_status":
+            async def _do_managed_status():
+                ai_cfg = load_ai_config(APP_DIR)
+                tok = str(ai_cfg.get("session_token") or "")
+                code, st = await asyncio.to_thread(
+                    managed_api_post,
+                    "/api/managed/status",
+                    {"device_id": self.device_id, "session_token": tok},
+                )
+                if code == 0:
+                    res = {"ok": False, "error": st.get("error") or "Network error"}
+                else:
+                    res = {"ok": True, "quota": st}
+                await self._send({"type": "managed_status_result", "req_id": req_id, **res, "_client_id": cid})
+            asyncio.create_task(_do_managed_status())
+            return
+
+        if kind == "managed_signup":
+            clean_email = str(data.get("email") or "").strip().lower()
+            clean_otp = "".join(ch for ch in str(data.get("otp") or "") if ch.isdigit())[:8]
+
+            async def _do_managed_signup():
+                payload: Dict[str, Any] = {"email": clean_email, "device_id": self.device_id}
+                if clean_otp:
+                    payload["otp"] = clean_otp
+                code, res = await asyncio.to_thread(managed_api_post, "/api/managed/auth/signup", payload)
+                if res.get("ok") and res.get("otp_required"):
+                    out = {
+                        "ok": True,
+                        "otp_required": True,
+                        "email": str(res.get("email") or clean_email),
+                        "message": str(res.get("message") or f"Sent a 6-digit code to {clean_email}"),
+                    }
+                    await self._send({"type": "managed_signup_result", "req_id": req_id, **out, "_client_id": cid})
+                    return
+                if not res.get("ok") or not res.get("session_token"):
+                    out = {"ok": False, "error": res.get("error") or f"Sign in failed (HTTP {code})"}
+                    await self._send({"type": "managed_signup_result", "req_id": req_id, **out, "_client_id": cid})
+                    return
+                tok = str(res["session_token"])
+                st = res.get("status") or {}
+                ai_cfg = save_ai_config(
+                    "managed",
+                    "deepseek-chat",
+                    "",
+                    verified=True,
+                    app_dir=APP_DIR,
+                    session_token=tok,
+                    account_email=str(st.get("email") or clean_email),
+                )
+                apply_ai_config_to_env(ai_cfg)
+                self.session.trial_remaining = st.get("remaining") if isinstance(st, dict) else None
+                if self.on_settings_change:
+                    try:
+                        self.on_settings_change({"account_email": str(ai_cfg.get("account_email") or ""), "quota": st})
+                    except Exception:
+                        pass
+                await self._send({
+                    "type": "managed_signup_result",
+                    "req_id": req_id,
+                    "ok": True,
+                    "quota": st,
+                    "account_email": str(ai_cfg.get("account_email") or clean_email),
+                    "_client_id": cid,
+                })
+                await self._send({"type": "state_update", "state": self.state_payload()})
+
+            asyncio.create_task(_do_managed_signup())
+            return
+
         if kind == "watch_process":
             target = str(data.get("target") or "").strip()[:80]
             if target and target not in self.watchers:
@@ -905,6 +980,8 @@ class HostAgent:
             # Clean conversational reply directly from the AI — zero raw tool JSON or "Finished cleanly." noise!
             rec["summary"] = direct_reply
             rec["summary_provider"] = "direct"
+            if result.get("quota_exceeded"):
+                rec["quota_exceeded"] = True
         elif (
             final_status == "ok"
             and raw_clean

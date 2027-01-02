@@ -850,7 +850,7 @@ class HarnessSession:
             except Exception:
                 pass
             if is_managed and e.code == 402:
-                msg_txt = str(parsed_err.get("error") or "Free prompt limit reached. Sign up for 5 prompts/day, upgrade to Pro ($5/mo), or add your own API key.")
+                msg_txt = str(parsed_err.get("error") or "You've used all your free trial prompts. Sign up free for 10 prompts/day right here in Settings (or in the Voice Harness Desktop App on your PC) — or add your own API key.")
                 await emit({
                     "type": "quota_exceeded",
                     "turn_id": turn_id,

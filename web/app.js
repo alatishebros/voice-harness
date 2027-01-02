@@ -22,6 +22,8 @@
   let voiceGender = localStorage.getItem("vh_voice_gender") === "male" ? "male" : "female";
   let voiceTone = localStorage.getItem("vh_voice_tone") === "upbeat" ? "upbeat" : "calm";
   let voiceLang = localStorage.getItem("vh_voice_lang") || "en-US";
+  let srForceEn = false;
+  const safeSrLang = (l) => (srForceEn || !l || l === "en-NG" || l === "yo-NG") ? "en-US" : l;
   let historySearchQuery = "";
   // No-teleprompt Signals & Pretexts view by default; toggleable to Delayed Deep-Correct Teleprompt in Settings
   let showTeleprompt = localStorage.getItem("vh_teleprompt") === "live";
@@ -549,8 +551,6 @@
 
   function applyProfileUi() {
     const aname = getAgentName();
-    const kicker = $("hero-agent-kicker");
-    if (kicker) kicker.textContent = `${aname.toUpperCase()} · VOICE HARNESS`;
     if (promptInput) promptInput.placeholder = `Message ${aname}…`;
     const { display } = getActiveWakePhrases();
     const sample = display.slice(0, 2).map((p) => `"${p}"`).join(" / ") || `"Hey ${getShortAgentName(aname)}"`;
@@ -1104,6 +1104,9 @@
 
   function schedulePostReplyListenWindow(delayMs = 380) {
     cancelPostReplyListenWindow();
+    // On iOS Safari, calling SpeechRecognition.start() from an async setTimeout after TTS (no user gesture)
+    // opens a deaf recognizer that misses speech and closes 5s later. Leave the reply cleanly on screen instead.
+    if (IS_IOS) return;
     if (recording || state?.running || typingOpen) return;
     if (document.querySelector(".modal:not(.hidden)")) return;
     postReplyListenTimer = setTimeout(() => {
@@ -1112,7 +1115,7 @@
       if (document.querySelector(".modal:not(.hidden)")) return;
       if (activeAudio || ("speechSynthesis" in window && window.speechSynthesis.speaking)) return;
       startVoice({ followUpWindow: true });
-    }, IS_IOS ? Math.max(delayMs, 900) : delayMs);
+    }, delayMs);
   }
 
   function clearSilenceAutoTimer() {
@@ -1293,7 +1296,6 @@
   const connLabel = $("conn-label");
   const btnBrandHome = $("btn-brand-home");
   const btnNewSession = $("btn-new-session");
-  const workspaceSub = $("workspace-sub");
   const menuRoller = $("menu-roller");
   const btnMenuToggle = $("btn-menu-toggle");
   const feed = $("feed");
@@ -2226,6 +2228,7 @@
     }
     pretextHasRealStep = false;
     processingModeActive = false;
+    $("btn-stop-run")?.classList.add("hidden");
     voiceStage?.classList.remove("processing-mode");
     if (hideStage && !recording && !replyModeActive) {
       stopVisualizer();
@@ -2261,6 +2264,8 @@
     btnSendVoice?.classList.add("hidden");
     btnRespeakReply?.classList.add("hidden");
     btnDismissReply?.classList.add("hidden");
+    $("btn-stop-speaking")?.classList.add("hidden");
+    $("btn-stop-run")?.classList.remove("hidden");
     btnDockWake?.classList.remove("hidden");
     btnDockScreen?.classList.remove("hidden");
 
@@ -2502,6 +2507,7 @@
     btnSendVoice?.classList.add("hidden");
     btnRespeakReply?.classList.remove("hidden");
     btnDismissReply?.classList.remove("hidden");
+    $("btn-stop-run")?.classList.add("hidden");
     $("btn-stop-speaking")?.classList.add("hidden");
     prefetchReplyAudio(clean);
   }
@@ -2698,9 +2704,17 @@
       .map((s) => `<div class="step-done">${SVG.check}<span>${escapeHtml(s.replace(/…$/, ""))}</span></div>`)
       .join("");
 
+    const isQuotaExceeded = Boolean(
+      rec.quota_exceeded ||
+      /free trial prompts|free prompt limit|used all (?:your|5) free/i.test(rec.summary || "")
+    );
+    const quotaCtaHtml = isQuotaExceeded
+      ? `<div class="turn-actions-row" style="margin-top:8px"><button class="mini-pill-btn quota-signup-btn" type="button" style="background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.42);color:#34d399;font-weight:600"><span>Sign Up Free (10/day) →</span></button></div>`
+      : "";
     const isRetryable = rec.status === "error" && Boolean(rec.prompt || rec._retryAudioBlob);
     const bodyHtml = rec.summary
       ? `<div class="summary-text">${formatSummaryHtml(rec.summary)}</div>
+         ${quotaCtaHtml}
          <div class="turn-actions-row">
            ${isRetryable ? `<button class="mini-pill-btn retry-btn" type="button">${SVG.retry}<span>Retry</span></button>` : ""}
            ${isRetryable ? `<button class="mini-pill-btn dismiss-err-btn" type="button">${SVG.close}<span>Dismiss</span></button>` : ""}
@@ -2751,6 +2765,8 @@
       </div>
     `;
 
+    const quotaSignupBtn = card.querySelector(".quota-signup-btn");
+    if (quotaSignupBtn) quotaSignupBtn.onclick = () => openAccountModal();
     const retryBtn = card.querySelector(".retry-btn");
     if (retryBtn) retryBtn.onclick = () => retryFailedTurn(rec.turn_id);
     const dismissErrBtn = card.querySelector(".dismiss-err-btn");
@@ -3120,10 +3136,6 @@
       }
     }
     savePersistedFailedTurns();
-    if (workspaceSub) {
-      const prefix = st.device_name ? `${st.device_name} · ` : "";
-      workspaceSub.textContent = prefix + shortPath(st.workspace);
-    }
     if (st.agent_name) {
       const cleanedName = String(st.agent_name).trim();
       userProfile.agent_name = !cleanedName || cleanedName.toLowerCase() === "big mic" ? "Mic" : cleanedName;
@@ -3144,6 +3156,17 @@
     if (st.tts_tone === "calm" || st.tts_tone === "upbeat") {
       voiceTone = st.tts_tone;
       localStorage.setItem("vh_voice_tone", voiceTone);
+    }
+    if (typeof st.voice_lang === "string" && st.voice_lang.trim()) {
+      voiceLang = st.voice_lang.trim();
+      localStorage.setItem("vh_voice_lang", voiceLang);
+    }
+    if (typeof st.account_email === "string") {
+      const em = st.account_email.trim();
+      const desc = $("account-status-desc");
+      const btn = $("btn-open-account");
+      if (desc) desc.textContent = em ? `Signed in as ${em}` : "Sign up free for 10 prompts/day or upgrade to Pro";
+      if (btn) btn.textContent = em ? "Manage" : "Sign In";
     }
     syncVoiceSettingsUi();
     // Keep Home screen suggestions rotating & non-clickable (never overwrite with clickable legacy chips!)
@@ -3226,6 +3249,8 @@
     $("btn-voice-male")?.classList.toggle("active", voiceGender === "male");
     $("btn-tone-calm")?.classList.toggle("active", voiceTone !== "upbeat");
     $("btn-tone-upbeat")?.classList.toggle("active", voiceTone === "upbeat");
+    const langSel = $("voice-lang-select");
+    if (langSel && langSel.value !== voiceLang) langSel.value = voiceLang;
     $("btn-teleprompt-clean")?.classList.toggle("active", !showTeleprompt);
     $("btn-teleprompt-live")?.classList.toggle("active", showTeleprompt);
   }
@@ -3400,6 +3425,7 @@
     // Instant visual responsiveness: remove Stop button & running banner immediately while background teardown runs
     setStatusDot("on");
     btnStop?.classList.add("hidden");
+    $("btn-stop-run")?.classList.add("hidden");
     updateActionBanner(false, false, "");
     sendAction("interrupt").catch(() => {});
     showReplyTeleprompter(msgText, null, null);
@@ -3412,17 +3438,33 @@
     if (!running && !approval) {
       actionBanner.classList.add("hidden");
       btnStop?.classList.add("hidden");
+      $("btn-stop-run")?.classList.add("hidden");
       return;
     }
-    btnStop?.classList.remove("hidden");
-    actionBanner.classList.remove("hidden");
-    actionBanner.classList.toggle("approval", Boolean(approval));
-    actionBannerText.textContent = approval
-      ? `Approval: ${excerpt || "Respond Y/N"}`
-      : `${getAgentName()} is working…`;
-    btnApprove.classList.toggle("hidden", !approval);
-    btnDeny.classList.toggle("hidden", !approval);
-    if (approval && navigator.vibrate) navigator.vibrate([120, 60, 120]);
+    if (approval) {
+      actionBanner.classList.remove("hidden");
+      actionBanner.classList.add("approval");
+      actionBannerText.textContent = `Approval: ${excerpt || "Respond Y/N"}`;
+      btnApprove.classList.remove("hidden");
+      btnDeny.classList.remove("hidden");
+      // Keep Stop in the bottom-right corner of the speaking box whenever processing stage is active
+      btnStop?.classList.toggle("hidden", Boolean(processingModeActive));
+      $("btn-stop-run")?.classList.toggle("hidden", !processingModeActive);
+      if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+      return;
+    }
+    // Normal processing: keep Stop in the bottom-right corner of the speaking box, not top of context box!
+    actionBanner.classList.add("hidden");
+    actionBanner.classList.remove("approval");
+    btnApprove.classList.add("hidden");
+    btnDeny.classList.add("hidden");
+    btnStop?.classList.add("hidden");
+    if (!recording && !processingModeActive) {
+      showProcessingPretext("Processing your request…", "PROCESSING");
+    }
+    if (processingModeActive) {
+      $("btn-stop-run")?.classList.remove("hidden");
+    }
   }
 
   function resolveRelayWaiters(ok) {
@@ -4752,7 +4794,7 @@
       setStatusDot("busy");
       updateActionBanner(true, false, "");
       if (actionBannerText) actionBannerText.textContent = "Processing your request…";
-      if (!recording && !typingOpen) {
+      if (!recording) {
         showProcessingPretext("Processing your request…", "PROCESSING");
       }
       touchActivity();
@@ -4858,7 +4900,7 @@
     if (!SR) return;
     try {
       previewRec = new SR();
-      previewRec.lang = "en-US";
+      previewRec.lang = safeSrLang(voiceLang);
       previewRec.continuous = true;
       previewRec.interimResults = true;
       let finalBuf = "";
@@ -5555,7 +5597,7 @@
       followUpIdleTimer = setTimeout(() => {
         followUpIdleTimer = null;
         if (!recording || !isFollowUpWindow || voiceSubmitted || voiceCancelled) return;
-        if (getCombinedVoiceText().length > 0 || vadSpeechDetected) return;
+        if (getCombinedVoiceText().length > 0 || vadSpeechDetected || srGotSpeechActivity) return;
         // 5s elapsed with no follow-up speech — close active mic cleanly & wait for Hey Mic or button press
         stopVoice(true, { silentFollowUpEnd: true });
       }, 5000);
@@ -5686,6 +5728,10 @@
         if (e.error === "no-speech" || e.error === "aborted") {
           return;
         }
+        if (e.error === "language-not-supported" && !srForceEn) {
+          srForceEn = true;
+          return;
+        }
         if (!srReceivedResultInTurn && (e.error === "audio-capture" || e.error === "service-not-allowed" || e.error === "network" || e.error === "language-not-supported")) {
           if (fallbackToDirectRecorder()) return;
         }
@@ -5771,7 +5817,7 @@
       if (!recording || voiceCancelled || voiceSubmitted) return;
       releaseAudioOutputForMic();
       const rec = new SR();
-      rec.lang = "en-US";
+      rec.lang = safeSrLang(voiceLang);
       rec.continuous = true;
       rec.interimResults = true;
       lastSrResultLen = 0;
@@ -6261,6 +6307,7 @@
   btnApprove.onclick = () => sendAction("approve");
   btnDeny.onclick = () => sendAction("deny");
   btnStop.onclick = () => performPolishedInterrupt();
+  if ($("btn-stop-run")) $("btn-stop-run").onclick = () => performPolishedInterrupt();
 
   function openSettingsModal(focusWorkspace = false) {
     setMenuOpen(false);
@@ -6374,29 +6421,120 @@
   if ($("btn-folder-go")) $("btn-folder-go").onclick = () => loadFolderBrowser($("folder-path-input")?.value || "");
   if ($("btn-folder-use")) $("btn-folder-use").onclick = applyFolderSelection;
   if ($("folder-path-input")) $("folder-path-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); loadFolderBrowser(e.target.value); } });
-  if (workspaceSub) workspaceSub.onclick = openFolderModal;
+
+  function resetAccountOtpUi() {
+    $("acct-otp-wrap")?.classList.add("hidden");
+    const otpInp = $("acct-otp-input");
+    if (otpInp) otpInp.value = "";
+    const emailInp = $("acct-email-input");
+    if (emailInp) emailInp.disabled = false;
+    const subBtn = $("btn-acct-submit");
+    if (subBtn) { subBtn.disabled = false; subBtn.textContent = "Send 6-Digit Sign-In Code"; }
+    const errEl = $("acct-err");
+    if (errEl) errEl.textContent = "";
+  }
+  function openAccountModal() {
+    setMenuOpen(false);
+    $("settings-modal")?.classList.add("hidden");
+    stopWakeListener();
+    resetAccountOtpUi();
+    const curEmail = String(state?.account_email || "").trim();
+    const banner = $("account-signedin-banner");
+    const disp = $("account-email-display");
+    if (banner && disp) {
+      banner.classList.toggle("hidden", !curEmail);
+      disp.textContent = curEmail;
+    }
+    const emailInp = $("acct-email-input");
+    if (emailInp && curEmail && !emailInp.value) emailInp.value = curEmail;
+    $("account-modal")?.classList.remove("hidden");
+  }
+  async function submitAccountSignup(forceResend = false) {
+    const email = ($("acct-email-input")?.value || "").trim().toLowerCase();
+    const awaitingOtp = !forceResend && !$("acct-otp-wrap")?.classList.contains("hidden");
+    const otp = awaitingOtp ? ($("acct-otp-input")?.value || "").replace(/\D/g, "") : "";
+    const errEl = $("acct-err");
+    if (errEl) errEl.textContent = "";
+    if (!email || !email.includes("@")) {
+      if (errEl) errEl.textContent = "Enter a valid email address.";
+      return;
+    }
+    if (awaitingOtp && otp.length !== 6) {
+      if (errEl) errEl.textContent = "Enter the 6-digit code sent to your email.";
+      return;
+    }
+    if (mode !== "relay" || !ws || ws.readyState !== WebSocket.OPEN || !relayHostOnline) {
+      if (errEl) errEl.textContent = "Connect to your PC first (or sign up inside Voice Harness Desktop App).";
+      return;
+    }
+    const btn = $("btn-acct-submit");
+    if (btn) { btn.disabled = true; btn.textContent = awaitingOtp ? "Verifying Code…" : "Sending Code…"; }
+    try {
+      const res = await wsRpc({ type: "managed_signup", email, otp }, 18000);
+      if (btn) btn.disabled = false;
+      if (res && res.ok && res.otp_required) {
+        if ($("acct-email-input")) $("acct-email-input").disabled = true;
+        $("acct-otp-wrap")?.classList.remove("hidden");
+        if (btn) btn.textContent = "Verify & Activate 10 Prompts/Day";
+        showVoiceStatus(res.message || "6-digit code sent — check email", 3200);
+        setTimeout(() => $("acct-otp-input")?.focus(), 40);
+        return;
+      }
+      if (!res || !res.ok) {
+        if (btn) btn.textContent = awaitingOtp ? "Verify & Activate 10 Prompts/Day" : "Send 6-Digit Sign-In Code";
+        if (errEl) errEl.textContent = res?.error || "Sign-in failed — make sure your Desktop App is up to date (v1.1.7+).";
+        return;
+      }
+      resetAccountOtpUi();
+      $("account-modal")?.classList.add("hidden");
+      showVoiceStatus(`Signed in! ${res.quota?.remaining ?? 10} prompts ready today`, 3200);
+      syncWakeListener();
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.textContent = awaitingOtp ? "Verify & Activate 10 Prompts/Day" : "Send 6-Digit Sign-In Code"; }
+      if (errEl) errEl.textContent = e?.message || "Could not reach PC host — update Desktop App or sign up on your PC.";
+    }
+  }
+  if ($("btn-open-account")) $("btn-open-account").onclick = openAccountModal;
+  if ($("btn-close-account")) $("btn-close-account").onclick = () => { $("account-modal")?.classList.add("hidden"); syncWakeListener(); };
+  if ($("btn-acct-submit")) $("btn-acct-submit").onclick = () => submitAccountSignup(false);
+  if ($("btn-acct-resend")) $("btn-acct-resend").onclick = () => submitAccountSignup(true);
+  if ($("btn-acct-back")) $("btn-acct-back").onclick = resetAccountOtpUi;
+
   $("btn-close-settings").onclick = () => {
     $("settings-modal").classList.add("hidden");
     syncWakeListener();
   };
 
-  async function setWebVoicePrefs(nextGender, nextTone) {
+  async function setWebVoicePrefs(nextGender, nextTone, nextLang = voiceLang) {
     voiceGender = nextGender === "male" ? "male" : "female";
     voiceTone = nextTone === "upbeat" ? "upbeat" : "calm";
+    const cleanedLang = String(nextLang || voiceLang || "en-US").trim() || "en-US";
+    if (cleanedLang !== voiceLang) srForceEn = false;
+    voiceLang = cleanedLang;
     localStorage.setItem("vh_voice_gender", voiceGender);
     localStorage.setItem("vh_voice_tone", voiceTone);
+    localStorage.setItem("vh_voice_lang", voiceLang);
     syncVoiceSettingsUi();
     if (mode === "relay") {
-      relaySend({ type: "update_profile", tts_gender: voiceGender, tts_tone: voiceTone }).catch(() => {});
+      relaySend({ type: "update_profile", tts_gender: voiceGender, tts_tone: voiceTone, voice_lang: voiceLang }).catch(() => {});
+    } else {
+      api("/api/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tts_gender: voiceGender, tts_tone: voiceTone, voice_lang: voiceLang }),
+      }).catch(() => {});
     }
     // Warm up the cached Gemini HD voice bank for the newly selected voice/tone!
     ensureGeminiVoiceBank(false);
-    showVoiceStatus(`Voice: ${voiceGender === "male" ? "Male" : "Female"} · ${voiceTone === "upbeat" ? "Upbeat" : "Calm"}`, 1600);
+    const langSel = $("voice-lang-select");
+    const langLabel = langSel?.selectedOptions?.[0]?.textContent || voiceLang;
+    showVoiceStatus(`Voice: ${voiceGender === "male" ? "Male" : "Female"} · ${voiceTone === "upbeat" ? "Upbeat" : "Calm"} · ${langLabel}`, 1800);
   }
-  if ($("btn-voice-female")) $("btn-voice-female").onclick = () => setWebVoicePrefs("female", voiceTone);
-  if ($("btn-voice-male")) $("btn-voice-male").onclick = () => setWebVoicePrefs("male", voiceTone);
-  if ($("btn-tone-calm")) $("btn-tone-calm").onclick = () => setWebVoicePrefs(voiceGender, "calm");
-  if ($("btn-tone-upbeat")) $("btn-tone-upbeat").onclick = () => setWebVoicePrefs(voiceGender, "upbeat");
+  if ($("btn-voice-female")) $("btn-voice-female").onclick = () => setWebVoicePrefs("female", voiceTone, voiceLang);
+  if ($("btn-voice-male")) $("btn-voice-male").onclick = () => setWebVoicePrefs("male", voiceTone, voiceLang);
+  if ($("btn-tone-calm")) $("btn-tone-calm").onclick = () => setWebVoicePrefs(voiceGender, "calm", voiceLang);
+  if ($("btn-tone-upbeat")) $("btn-tone-upbeat").onclick = () => setWebVoicePrefs(voiceGender, "upbeat", voiceLang);
+  if ($("voice-lang-select")) $("voice-lang-select").onchange = (e) => setWebVoicePrefs(voiceGender, voiceTone, e.target.value);
   if ($("btn-teleprompt-clean")) {
     $("btn-teleprompt-clean").onclick = () => {
       showTeleprompt = false;
@@ -6747,7 +6885,6 @@
 
     if (mode === "relay") {
       btnDevices.classList.remove("hidden");
-      if (workspaceSub) workspaceSub.textContent = "Connecting…";
       await renderSavedDevices();
       // Support all QR code deep-link formats: /#connect?id=...&pin=..., /#id=...&pin=..., or ?id=...&pin=...
       const rawHash = String(location.hash || "");
@@ -6779,7 +6916,6 @@
           return;
         }
       } catch (_) {}
-      if (workspaceSub) workspaceSub.textContent = "Select a PC";
       $("relay-modal").classList.remove("hidden");
       return;
     }

@@ -1132,6 +1132,8 @@ class VoiceHarnessDesktopApp:
         return {"ok": True}
 
     def install_update(self) -> Dict[str, Any]:
+        if IS_MSIX:
+            return {"ok": False, "error": "Updates are managed by Microsoft Store."}
         if not self._pending_update:
             return {"ok": False, "error": "No update pending"}
         win_info = self._pending_update.get("windows") or {}
